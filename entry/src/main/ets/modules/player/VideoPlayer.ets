@@ -54,6 +54,8 @@ export struct VideoPlayer {
   @Prop episode: number = 1;
   @Prop filmTitle: string = '';
   @Prop allowDanmaku: boolean = true;
+  @Prop @Watch('onCastTriggerChange') castTrigger: number = 0;
+  onCastStateChange?: (casting: boolean, deviceName: string) => void;
 
   private static readonly PLAY_TOGGLE_DEBOUNCE_MS: number = 280;
 
@@ -142,6 +144,18 @@ export struct VideoPlayer {
 
   onUrlChange(): void { this.handleSourceChange(); }
   onReloadTokenChange(): void { this.handleSourceChange(); }
+  private onCastTriggerChange(): void {
+    if (this.castTrigger <= 0) return;
+    if (this.castBridge.isCasting() || !!this.castDeviceName) {
+      this.castBridge.endCastByUser();
+      return;
+    }
+    if (!this.videoUrl.trim()) {
+      try { AppToast.show('暂无可用播放地址'); } catch (_e) {}
+      return;
+    }
+    this.openCastDialog();
+  }
   private onSettingPipAutoStartChange(): void { this.pipCoord.setSettingPipAutoStart(this.settingPipAutoStart); }
   private onPrevNextChange(): void { this.pipCoord.syncControls(); }
 
@@ -316,6 +330,9 @@ export struct VideoPlayer {
     this.castPhase = this.castBridge.phase; this.castTransport = this.castBridge.transportState;
     this.currentTime = this.castBridge.positionSec;
     this.duration = this.castBridge.durationSec > 0 ? this.castBridge.durationSec : this.duration;
+    if (this.onCastStateChange) {
+      this.onCastStateChange(this.castBridge.isCasting() || !!this.castDeviceName, this.castDeviceName);
+    }
   }
 
   private cycleScaleMode(): void {
@@ -403,19 +420,6 @@ export struct VideoPlayer {
     return this.allowDanmaku && ServerCompat.getInstance().canDanmaku && this.filmId.trim().length > 0;
   }
 
-  private toggleDanmaku(): void {
-    if (!this.canDanmakuNow()) {
-      return;
-    }
-    this.danmakuEnabled = !this.danmakuEnabled;
-    this.pulseHud();
-    if (!this.danmakuEnabled) {
-      AppToast.show('已关闭弹幕');
-    } else {
-      AppToast.show('已开启弹幕');
-    }
-  }
-
   private onDanmakuStatus(status: DanmakuStatus): void {
     this.danmakuStatusText = status.placeholder;
     this.danmakuStatusTone = status.tone;
@@ -425,14 +429,12 @@ export struct VideoPlayer {
     return {
       fullNow: () => this.fullNow(), toggleFull: () => this.toggleFull(),
       togglePlay: () => this.togglePlay(), toggleMute: () => this.toggleMute(),
-      toggleDanmaku: () => this.toggleDanmaku(),
       openSpeedDialog: () => this.openSpeedDialog(), cycleScaleMode: () => this.cycleScaleMode(),
       retry: () => this.retry(),
       showErrorDetail: () => PlayerDialogHelper.showErrorDetail(this.getUIContext(), this.errorText),
       seekTo: (t: number) => this.seekTo(t), pulseHud: () => this.pulseHud(),
       armHide: () => this.armHide(), clearHide: () => this.watcher.clearHide(),
       onBack: this.onBack, onPrev: this.onPrev, onNext: this.onNext,
-      onCast: () => this.openCastDialog(), onStopCast: () => this.castBridge.endCastByUser(),
       onPip: this.pipCoord.enabled ? () => this.pipCoord.startManual() : undefined,
       isCasting: () => this.castBridge.isCasting(), canPlay: () => this.state.canPlay(),
       isPlaying: () => this.state.isPlaying, isReady: () => this.state.ready,
@@ -512,7 +514,8 @@ export struct VideoPlayer {
         Column() {
           PlayerCastHud({
             deviceName: this.castDeviceName, positionSec: this.currentTime, durationSec: this.duration,
-            phase: this.castPhase, transportState: this.castTransport, castSession: this.castBridge.session
+            phase: this.castPhase, transportState: this.castTransport, castSession: this.castBridge.session,
+            onStopCast: () => this.castBridge.endCastByUser()
           })
         }
         .width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
@@ -527,14 +530,13 @@ export struct VideoPlayer {
           opening: this.opening, seeking: this.seeking, stalled: this.stalled, errorText: this.errorText,
           currentTime: this.currentTime, duration: this.duration, muted: this.muted || this.volumeIndex <= 0,
           speedLabel: this.speedLabel, scaleLabel: this.actions.scaleCtrl.label(this.state.isPortrait()),
-          danmakuEnabled: this.danmakuEnabled,
           canDanmaku: this.canDanmakuNow(),
           danmakuStatusText: this.danmakuStatusText, danmakuStatusTone: this.danmakuStatusTone,
           hasPrev: this.hasPrev, hasNext: this.hasNext, longPressing: this.longPressing,
           feedback: this.feedback, feedbackKind: this.feedbackKind,
           topInset: this.topInset, leftInset: this.leftInset, rightInset: this.rightInset, bottomInset: this.bottomInset,
           edgeHud: this.edgeHud, ready: this.ready, castDeviceName: this.castDeviceName,
-          canCast: this.videoUrl.trim().length > 0, events: this.actions.buildSkinEvents(this.skinActionHost())
+          events: this.actions.buildSkinEvents(this.skinActionHost())
         })
           .width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent).zIndex(80)
       } else {

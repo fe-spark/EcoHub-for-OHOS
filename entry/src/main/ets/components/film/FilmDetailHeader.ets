@@ -7,6 +7,47 @@ import { FormatUtil } from '../../common/utils/FormatUtil';
 import { AppToast } from '../../common/utils/AppToast';
 
 @Component
+struct DetailActionBtn {
+  @Prop icon: Resource = $r('sys.symbol.film');
+  @Prop label: string = '';
+  @Prop active: boolean = false;
+  @Prop canTap: boolean = true;
+  onTap?: () => void;
+
+  build() {
+    Column({ space: 6 }) {
+      AppIcon({
+        src: this.icon,
+        iconSize: 20,
+        color: this.active ? AppTheme.ACCENT : AppTheme.TEXT_PRIMARY
+      })
+      Text(this.label)
+        .fontSize(AppTheme.FONT_SM)
+        .fontWeight(this.active ? FontWeight.Bold : FontWeight.Regular)
+        .fontColor(this.active ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY)
+        .maxLines(1)
+    }
+    .layoutWeight(1)
+    .alignItems(HorizontalAlign.Center)
+    .justifyContent(FlexAlign.Center)
+    .padding({ top: 8, bottom: 8, left: 4, right: 4 })
+    .margin({ left: 3, right: 3 })
+    .backgroundColor(this.active ? AppTheme.ACCENT_SOFT : Color.Transparent)
+    .borderRadius(AppTheme.RADIUS_MD)
+    .border({
+      width: this.active ? 0.5 : 0,
+      color: 'rgba(250, 140, 22, 0.35)'
+    })
+    .opacity(this.canTap ? 1 : 0.4)
+    .onClick(() => {
+      if (this.canTap && this.onTap) {
+        this.onTap();
+      }
+    })
+  }
+}
+
+@Component
 export struct FilmDetailHeader {
   @Prop @Watch('syncFavState') filmId: string = '';
   @Prop picture: string = '';
@@ -16,6 +57,12 @@ export struct FilmDetailHeader {
   @Prop sourceName: string = '';
   @Prop @Watch('onDataChange') plot: string = '';
   @Prop @Watch('onDataChange') descriptor: MovieDescriptor | null = null;
+  @Prop canDanmaku: boolean = false;
+  @Prop danmakuEnabled: boolean = true;
+  @Prop canCast: boolean = false;
+  @Prop isCasting: boolean = false;
+  onToggleDanmaku?: () => void;
+  onCast?: () => void;
   @State private isFav: boolean = false;
   @State private cleanPlot: string = '';
   @State private scoreText: string = '';
@@ -76,39 +123,16 @@ export struct FilmDetailHeader {
     this.scoreText = (!s || s === '0' || s === '0.0') ? '' : s;
   }
 
-  private hasDetailInfo(): boolean {
-    return this.directorText() !== '' || this.actorText() !== '' || this.cleanPlot !== '';
-  }
-
-  private briefMetaText(): string {
-    const parts: string[] = [];
-    if (this.descriptor?.year && this.descriptor.year.trim()) {
-      parts.push(this.descriptor.year.trim());
-    }
-    const cat = this.descriptor?.classTag || this.descriptor?.cName;
-    if (cat && cat.trim()) {
-      const firstCat = cat.trim().split(/[,/，\s]+/)[0].trim();
-      if (firstCat) {
-        parts.push(firstCat);
-      }
-    }
-    const rawArea = this.descriptor?.area || this.descriptor?.language;
-    if (rawArea && rawArea.trim()) {
-      const firstArea = rawArea.trim().split(/[,/，\s]+/)[0].trim();
-      if (firstArea) {
-        parts.push(firstArea);
-      }
-    }
-    if (parts.length === 0) {
-      return '';
-    }
-    return parts.join(' · ');
-  }
-
   private metaTagsList(): string[] {
     const tags: string[] = [];
     if (this.descriptor?.year && this.descriptor.year.trim()) {
       tags.push(this.descriptor.year.trim());
+    }
+    if (this.descriptor?.area && this.descriptor.area.trim()) {
+      const area = this.descriptor.area.trim();
+      if (tags.indexOf(area) < 0) {
+        tags.push(area);
+      }
     }
     const cat = this.descriptor?.classTag || this.descriptor?.cName;
     if (cat && cat.trim()) {
@@ -120,13 +144,7 @@ export struct FilmDetailHeader {
         }
       }
     }
-    if (this.descriptor?.area && this.descriptor.area.trim()) {
-      const area = this.descriptor.area.trim();
-      if (tags.indexOf(area) < 0) {
-        tags.push(area);
-      }
-    }
-    if (this.descriptor?.language && this.descriptor.language.trim()) {
+    if (this.descriptor?.language && this.descriptor.language.trim() && tags.length < 5) {
       const lang = this.descriptor.language.trim();
       if (tags.indexOf(lang) < 0) {
         tags.push(lang);
@@ -149,6 +167,21 @@ export struct FilmDetailHeader {
       return '';
     }
     return raw.replace(/\s*[，,、]\s*/g, ' / ');
+  }
+
+  private summaryPreview(): string {
+    if (this.cleanPlot !== '') {
+      return this.cleanPlot.replace(/\s+/g, ' ').trim();
+    }
+    const actor = this.actorText();
+    if (actor !== '') {
+      return `主演：${actor}`;
+    }
+    const director = this.directorText();
+    if (director !== '') {
+      return `导演：${director}`;
+    }
+    return '';
   }
 
   private async syncFavState(): Promise<void> {
@@ -181,7 +214,7 @@ export struct FilmDetailHeader {
 
   build() {
     Column() {
-      // 1. 片名与收藏行（左侧片名最多2行后省略；右上角常驻唯一收藏胶囊，平衡短片名与长片名的视觉重心）
+      // 1. 片名与详情入口行（左侧片名最多2行；右侧评分微标 + 详情入口打开详细信息弹窗）
       Row() {
         Text(this.name)
           .fontSize(AppTheme.FONT_XL)
@@ -192,87 +225,125 @@ export struct FilmDetailHeader {
           .lineHeight(24)
           .layoutWeight(1)
 
-        // 收藏按钮（右上角唯一的实体胶囊，26vp 精致尺寸，顶部对齐）
-        Row({ space: 3 }) {
-          AppIcon({
-            src: this.isFav ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'),
-            iconSize: 13,
-            color: this.isFav ? '#FA8C16' : AppTheme.TEXT_SECONDARY
-          })
-          Text(this.isFav ? '已收藏' : '收藏')
-            .fontSize(AppTheme.FONT_SM)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.isFav ? '#FA8C16' : AppTheme.TEXT_SECONDARY)
+        Row({ space: 6 }) {
+          if (this.scoreText !== '') {
+            Row({ space: 2 }) {
+              Text('★')
+                .fontSize(AppTheme.FONT_XS)
+                .fontColor(AppTheme.ACCENT)
+              Text(`${this.scoreText}分`)
+                .fontSize(AppTheme.FONT_SM)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(AppTheme.ACCENT)
+            }
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .backgroundColor(AppTheme.ACCENT_SOFT)
+            .borderRadius(AppTheme.RADIUS_SM)
+          }
+
+          Row({ space: 2 }) {
+            Text('详情')
+              .fontSize(AppTheme.FONT_MD)
+              .fontColor(AppTheme.TEXT_SECONDARY)
+            AppIcon({
+              src: $r('sys.symbol.chevron_right'),
+              iconSize: 12,
+              color: AppTheme.TEXT_MUTED
+            })
+          }
+          .alignItems(VerticalAlign.Center)
         }
-        .height(26)
-        .padding({ left: 9, right: 9 })
-        .backgroundColor(this.isFav ? 'rgba(250, 140, 22, 0.14)' : AppTheme.BG_CARD)
-        .borderRadius(AppTheme.RADIUS_PILL)
-        .border({ width: 0.5, color: this.isFav ? 'rgba(250, 140, 22, 0.35)' : AppTheme.BORDER })
+        .alignItems(VerticalAlign.Center)
         .margin({ left: 10 })
+        .padding({ left: 4, right: 2, top: 3, bottom: 3 })
         .onClick(() => {
-          this.handleToggleFavorite();
+          this.openDetailDialog();
         })
       }
       .width('100%')
-      .alignItems(VerticalAlign.Top)
-      .padding({ left: 12, right: 12, top: 8, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
+      .padding({ left: 12, right: 12, top: 10, bottom: 6 })
 
-      // 2. 元数据与简介行（纯信息展示，全靠左自然流式排布，左侧排列评分、信息摘要与更多入口）
-      Row({ space: 6 }) {
-        // 评分微标（如有）
-        if (this.scoreText !== '') {
-          Row({ space: 2 }) {
-            Text('★')
-              .fontSize(AppTheme.FONT_XS)
-              .fontColor(AppTheme.ACCENT)
-            Text(this.scoreText)
+      // 2. 元数据标签胶囊行
+      if (this.metaTagsList().length > 0) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(this.metaTagsList(), (tag: string) => {
+            Text(tag)
               .fontSize(AppTheme.FONT_SM)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(AppTheme.ACCENT)
-            Text('分')
-              .fontSize(AppTheme.FONT_2XS)
-              .fontColor(AppTheme.ACCENT)
-          }
-          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-          .backgroundColor(AppTheme.ACCENT_SOFT)
-          .borderRadius(AppTheme.RADIUS_SM)
+              .fontColor(AppTheme.TEXT_SECONDARY)
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .backgroundColor(AppTheme.BG_CARD)
+              .borderRadius(AppTheme.RADIUS_SM)
+              .border({ width: 0.5, color: AppTheme.BORDER })
+              .margin({ right: 6, bottom: 6 })
+          }, (tag: string) => tag)
         }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 2, bottom: 4 })
+      }
 
-        // 核心信息摘要（年份 · 分类 · 地区）
-        if (this.briefMetaText() !== '') {
-          Text(this.briefMetaText())
-            .fontSize(AppTheme.FONT_SM)
-            .fontColor(AppTheme.TEXT_SECONDARY)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
+      // 3. 剧情简介预览（最多3行，点击查看完整简介）
+      if (this.summaryPreview() !== '') {
+        Text(this.summaryPreview())
+          .fontSize(AppTheme.FONT_BASE)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+          .lineHeight(20)
+          .maxLines(3)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 2, bottom: 10 })
+          .onClick(() => {
+            this.openDetailDialog();
+          })
+      }
 
-        // 紧贴左侧的纯文字更多入口（主题高亮色链接，无按钮底色）
-        Row({ space: 1 }) {
-          if (this.briefMetaText() !== '') {
-            Text('· ')
-              .fontSize(AppTheme.FONT_SM)
-              .fontColor(AppTheme.TEXT_MUTED)
+      // 4. 快捷操作卡片（弹幕、收藏、投屏）
+      Column() {
+        Row() {
+          if (this.canDanmaku) {
+            DetailActionBtn({
+              icon: $r('sys.symbol.ellipsis_message_1'),
+              label: '弹幕',
+              active: this.danmakuEnabled,
+              canTap: true,
+              onTap: () => {
+                if (this.onToggleDanmaku) {
+                  this.onToggleDanmaku();
+                }
+              }
+            })
           }
-          Text('更多')
-            .fontSize(AppTheme.FONT_SM)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(AppTheme.ACCENT)
-          AppIcon({
-            src: $r('sys.symbol.chevron_right'),
-            iconSize: 10,
-            color: AppTheme.ACCENT
+
+          DetailActionBtn({
+            icon: this.isFav ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'),
+            label: this.isFav ? '已收藏' : '收藏',
+            active: this.isFav,
+            canTap: true,
+            onTap: () => {
+              this.handleToggleFavorite();
+            }
+          })
+
+          DetailActionBtn({
+            icon: $r('sys.symbol.wireless_projection'),
+            label: this.isCasting ? '投屏中' : '投屏',
+            active: this.isCasting,
+            canTap: this.canCast,
+            onTap: () => {
+              if (this.onCast) {
+                this.onCast();
+              }
+            }
           })
         }
-        .alignItems(VerticalAlign.Center)
+        .width('100%')
+        .padding({ top: 6, bottom: 6, left: 5, right: 5 })
+        .backgroundColor(AppTheme.BG_CARD)
+        .borderRadius(AppTheme.RADIUS_LG)
+        .border({ width: 0.5, color: AppTheme.BORDER })
       }
       .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 12, right: 12, top: 2, bottom: 8 })
-      .onClick(() => {
-        this.openDetailDialog();
-      })
+      .padding({ left: 12, right: 12, top: 2, bottom: 12 })
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
