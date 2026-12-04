@@ -1,12 +1,17 @@
-import { MovieDescriptor, MovieUrlInfo, PlaySource } from '../../types/FilmModels';
+import { MovieBasicInfo, MovieDescriptor, MovieUrlInfo, PlaySource } from '../../types/FilmModels';
 import { AppTheme } from '../../common/constants/AppTheme';
-import { Breakpoint } from '../../common/utils/Breakpoint';
 import { AppIcon } from '../common/AppIcon';
 import { FilmDetailHeader } from './FilmDetailHeader';
 import { PlayGroupBar } from './PlayGroupBar';
+import { FilmCard } from './FilmCard';
 
 const GROUP_SIZE = 100;
 const EPISODE_MIN_H = 44, EP_COLS_COMPACT = 3, EP_COLS_WIDE = 2, EP_NAME_WIDE_LEN = 6;
+
+interface EpisodeEntry {
+  info: MovieUrlInfo;
+  origIndex: number;
+}
 
 @Component
 export struct PlayDetailPanel {
@@ -23,10 +28,22 @@ export struct PlayDetailPanel {
   @Prop @Watch('onViewSourceChange') viewingSourceId: string = '';
   @Prop @Watch('onPlayIndexChange') episodeIndex: number = 0;
   @Prop @Watch('onSplitChange') isSplit: boolean = false;
+  @Prop canDanmaku: boolean = false;
+  @Prop danmakuEnabled: boolean = true;
+  @Prop canCast: boolean = false;
+  @Prop isCasting: boolean = false;
+  @Prop related: MovieBasicInfo[] = [];
+  @Prop relateLoading: boolean = false;
+  @Prop relatedTitle: string = '相关推荐';
   onViewSource?: (id: string) => void;
   onSelectEpisode?: (sourceId: string, index: number) => void;
+  onToggleDanmaku?: () => void;
+  onCast?: () => void;
+  onOpenRelated?: (film: MovieBasicInfo) => void;
+  onViewAllRelated?: () => void;
   @State private groupSourceIds: string[] = [];
   @State private groupIndexes: number[] = [];
+  @State private isReversed: boolean = false;
   @State private headerHeight: number = 64;
   @State private ready: boolean = false;
   @StorageLink('WIDTH_BP') private widthBp: string = 'sm';
@@ -45,6 +62,7 @@ export struct PlayDetailPanel {
     this.checkReadyAndScroll();
     this.syncSourceBar(false);
   }
+
   private onViewSourceChange(): void {
     this.clampGroup(this.viewingSourceId);
     this.syncSourceBar(true);
@@ -53,7 +71,9 @@ export struct PlayDetailPanel {
 
   private onPlayIndexChange(): void {
     if (this.viewingSourceId === this.playingSourceId) {
-      this.setGroup(this.viewingSourceId, Math.floor(this.episodeIndex / GROUP_SIZE), false);
+      const total = this.episodeList().length;
+      const pos = this.displayPositionOf(this.episodeIndex, total);
+      this.setGroup(this.viewingSourceId, Math.floor(pos / GROUP_SIZE), false);
       Promise.resolve().then(() => {
         this.scrollToFocusedEpisode(true);
       });
@@ -66,8 +86,18 @@ export struct PlayDetailPanel {
     });
   }
 
+  private displayPositionOf(origIndex: number, total: number): number {
+    if (total <= 0) {
+      return 0;
+    }
+    const safe = Math.min(Math.max(origIndex, 0), total - 1);
+    return this.isReversed ? (total - 1 - safe) : safe;
+  }
+
   private checkReadyAndScroll(): void {
-    const isTop = (this.groupOf(this.viewingSourceId) === 0 && Math.floor((this.episodeIndex % GROUP_SIZE) / this.epCols()) === 0) ||
+    const total = this.episodeList().length;
+    const pos = this.displayPositionOf(this.episodeIndex, total);
+    const isTop = (this.groupOf(this.viewingSourceId) === 0 && Math.floor((pos % GROUP_SIZE) / this.epCols()) === 0) ||
       !this.needsGrouping();
     if (isTop) {
       this.ready = true;
@@ -86,7 +116,8 @@ export struct PlayDetailPanel {
       this.viewingSourceId = this.playingSourceId;
     }
     if (this.viewingSourceId === this.playingSourceId) {
-      const targetGroup = Math.floor(this.episodeIndex / GROUP_SIZE);
+      const pos = this.displayPositionOf(this.episodeIndex, this.episodeList().length);
+      const targetGroup = Math.floor(pos / GROUP_SIZE);
       this.setGroup(this.viewingSourceId, targetGroup, false);
     } else {
       this.clampGroup(this.viewingSourceId);
@@ -116,6 +147,20 @@ export struct PlayDetailPanel {
     }
   }
 
+  private toggleReverse(): void {
+    this.isReversed = !this.isReversed;
+    const total = this.episodeList().length;
+    if (this.viewingSourceId === this.playingSourceId && total > 0) {
+      const pos = this.displayPositionOf(this.episodeIndex, total);
+      this.setGroup(this.viewingSourceId, Math.floor(pos / GROUP_SIZE), false);
+    } else {
+      this.setGroup(this.viewingSourceId, 0, false);
+    }
+    Promise.resolve().then(() => {
+      this.scrollToFocusedEpisode(true);
+    });
+  }
+
   private scrollToFocusedEpisode(smooth: boolean = false): void {
     const list = this.episodeList();
     if (list.length === 0) {
@@ -124,25 +169,25 @@ export struct PlayDetailPanel {
     const g = this.groupOf(this.viewingSourceId);
     const start = g * GROUP_SIZE;
     const end = start + GROUP_SIZE;
+    const displayPos = this.displayPositionOf(this.episodeIndex, list.length);
     const inGroup = this.viewingSourceId === this.playingSourceId &&
-      this.episodeIndex >= start &&
-      this.episodeIndex < end &&
-      this.episodeIndex < list.length;
+      this.episodeIndex >= 0 &&
+      this.episodeIndex < list.length &&
+      displayPos >= start &&
+      displayPos < end;
 
-    // 1. 同步横向滚动分组栏与播放源栏，使选中的胶囊进入视野首位
+    // 1. 同步横向滚动分组栏与播放源栏，使选中的胶囊进入视野
     this.syncGroupBar(smooth);
     this.syncSourceBar(smooth);
 
-    // 2. 纵向列表定位：基于 headerHeight 与行高精确推移，绝不被吸顶栏遮挡
+    // 2. 纵向列表定位：基于 headerHeight 与行高精确推移，不被吸顶栏遮挡
     try {
       if (inGroup) {
-        const localIndex = this.episodeIndex - start;
+        const localIndex = displayPos - start;
         const targetRow = Math.floor(localIndex / this.epCols());
         const maxRow = Math.max(0, Math.ceil(this.visibleEpisodes().length / this.epCols()) - 1);
         const safeRow = Math.min(targetRow, maxRow);
 
-        // 第一组首行或无分组前1-2行剧集：保持自然置顶（标题+吸顶栏+首行完整可见，绝不遮挡）
-        // 横屏分栏（this.isSplit）下纵向可视高度紧凑(~300vp)，保持精确位移避免大标题占据空间
         if (!this.isSplit && ((g === 0 && safeRow === 0) || (safeRow <= 1 && !this.needsGrouping()))) {
           this.listScroller.scrollToIndex(0, smooth, ScrollAlign.START);
           return;
@@ -156,7 +201,6 @@ export struct PlayDetailPanel {
           animation: smooth ? { duration: 250, curve: Curve.EaseInOut } : undefined
         });
       } else {
-        // 目标分组不含当前剧集时，吸顶对齐到 ListItemGroup 顶部（header groupBar 吸顶，首行展示该组第1行）
         this.listScroller.scrollTo({
           xOffset: 0,
           yOffset: this.headerHeight,
@@ -240,17 +284,29 @@ export struct PlayDetailPanel {
     return this.groupOf(this.viewingSourceId) * GROUP_SIZE;
   }
 
-  private visibleEpisodes(): MovieUrlInfo[] {
+  private visibleEpisodes(): EpisodeEntry[] {
     const list = this.episodeList();
-    if (!this.needsGrouping()) {
-      return list;
+    const total = list.length;
+    if (total === 0) {
+      return [];
     }
-    const start = this.groupStart();
-    return list.slice(start, start + GROUP_SIZE);
+    const start = this.needsGrouping() ? this.groupStart() : 0;
+    const end = this.needsGrouping() ? Math.min(start + GROUP_SIZE, total) : total;
+    const result: EpisodeEntry[] = [];
+    for (let pos = start; pos < end; pos++) {
+      const origIndex = this.isReversed ? (total - 1 - pos) : pos;
+      result.push({ info: list[origIndex], origIndex: origIndex });
+    }
+    return result;
   }
 
   private groupLabel(index: number): string {
     const total = this.episodeList().length;
+    if (this.isReversed) {
+      const start = total - index * GROUP_SIZE;
+      const end = Math.max(1, total - (index + 1) * GROUP_SIZE + 1);
+      return `${start}-${end}`;
+    }
     const start = index * GROUP_SIZE + 1;
     const end = Math.min((index + 1) * GROUP_SIZE, total);
     return `${start}-${end}`;
@@ -263,7 +319,7 @@ export struct PlayDetailPanel {
   private usesWideTiles(): boolean {
     const list = this.visibleEpisodes();
     for (let i = 0; i < list.length; i++) {
-      if (list[i].episode.length > EP_NAME_WIDE_LEN) {
+      if (list[i].info.episode.length > EP_NAME_WIDE_LEN) {
         return true;
       }
     }
@@ -309,12 +365,12 @@ export struct PlayDetailPanel {
     });
   }
 
-  private isEpisodeOn(index: number): boolean {
-    return this.viewingSourceId === this.playingSourceId && this.episodeIndex === index;
+  private isEpisodeOn(origIndex: number): boolean {
+    return this.viewingSourceId === this.playingSourceId && this.episodeIndex === origIndex;
   }
 
   private hasGroupBar(): boolean {
-    return this.sources.length > 1 || this.needsGrouping();
+    return this.sources.length > 0 || this.episodeList().length > 0;
   }
 
   @Builder
@@ -326,6 +382,9 @@ export struct PlayDetailPanel {
         needsGrouping: this.needsGrouping(),
         groupIndexes: this.groupIndexesOf(),
         currentGroup: this.groupOf(this.viewingSourceId),
+        episodeCount: this.episodeList().length,
+        remarks: this.descriptor?.remarks || '',
+        isReversed: this.isReversed,
         sourceScroller: this.sourceScroller,
         groupScroller: this.groupScroller,
         onViewSource: (id: string) => {
@@ -336,6 +395,9 @@ export struct PlayDetailPanel {
         onSelectGroup: (index: number) => {
           this.setGroup(this.viewingSourceId, index, true);
         },
+        onToggleReverse: () => {
+          this.toggleReverse();
+        },
         groupLabel: (index: number) => this.groupLabel(index)
       })
     }
@@ -345,7 +407,7 @@ export struct PlayDetailPanel {
   epCell(index: number) {
     if (index < this.visibleEpisodes().length) {
       Column() {
-        this.episodeTile(this.visibleEpisodes()[index], this.groupStart() + index)
+        this.episodeTile(this.visibleEpisodes()[index].info, this.visibleEpisodes()[index].origIndex)
       }
       .layoutWeight(1)
       .constraintSize({ minWidth: 0 })
@@ -359,7 +421,7 @@ export struct PlayDetailPanel {
     Row({ space: AppTheme.SPACE_SM }) {
       ForEach(this.colIds(), (col: number) => {
         this.epCell(row * this.epCols() + col)
-      }, (col: number) => `ep_col_${this.viewingSourceId}_${row}_${col}`)
+      }, (col: number) => `ep_col_${this.viewingSourceId}_${this.isReversed}_${row}_${col}`)
     }
     .width('100%')
     .height(54)
@@ -367,45 +429,103 @@ export struct PlayDetailPanel {
   }
 
   @Builder
-  groupChip(index: number) {
-    Text(this.groupLabel(index))
-      .fontSize(AppTheme.FONT_BASE)
-      .fontWeight(this.groupOf(this.viewingSourceId) === index ? FontWeight.Bold : FontWeight.Medium)
-      .fontColor(this.groupOf(this.viewingSourceId) === index ? AppTheme.TEXT_PRIMARY : AppTheme.TEXT_SECONDARY)
-      .height(30)
-      .padding({ left: 14, right: 14 })
-      .textAlign(TextAlign.Center)
-      .backgroundColor(this.groupOf(this.viewingSourceId) === index ? AppTheme.ACCENT : AppTheme.BG_CHIP)
-      .borderRadius(AppTheme.RADIUS_PILL)
-      .onClick(() => {
-        this.setGroup(this.viewingSourceId, index, true);
-        this.syncGroupBar(true);
-      })
-  }
-
-  @Builder
-  episodeTile(ep: MovieUrlInfo, index: number) {
+  episodeTile(ep: MovieUrlInfo, origIndex: number) {
     Text(ep.episode)
       .fontSize(AppTheme.FONT_BASE)
-      .fontWeight(this.isEpisodeOn(index) ? FontWeight.Bold : FontWeight.Medium)
-      .fontColor(this.isEpisodeOn(index) ? AppTheme.TEXT_PRIMARY : AppTheme.TEXT_SECONDARY)
+      .fontWeight(this.isEpisodeOn(origIndex) ? FontWeight.Bold : FontWeight.Medium)
+      .fontColor(this.isEpisodeOn(origIndex) ? AppTheme.TEXT_PRIMARY : AppTheme.TEXT_SECONDARY)
       .width('100%')
       .constraintSize({ minHeight: EPISODE_MIN_H })
       .padding({ left: this.isSplit ? 4 : AppTheme.SPACE_SM, right: this.isSplit ? 4 : AppTheme.SPACE_SM, top: 10, bottom: 10 })
       .textAlign(TextAlign.Center)
       .maxLines(this.epMaxLines())
       .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .backgroundColor(this.isEpisodeOn(index) ? AppTheme.ACCENT_SOFT : AppTheme.BG_CARD)
+      .backgroundColor(this.isEpisodeOn(origIndex) ? AppTheme.ACCENT_SOFT : AppTheme.BG_CARD)
       .borderRadius(AppTheme.RADIUS_MD)
-      .border({ width: this.isEpisodeOn(index) ? 2 : 0, color: AppTheme.ACCENT })
+      .border({ width: this.isEpisodeOn(origIndex) ? 2 : 0, color: AppTheme.ACCENT })
       .gesture(LongPressGesture({ repeat: false }).onAction(() => { this.showEpisodeTitle(ep.episode); }))
       .onClick(() => {
-        if (this.isEpisodeOn(index) || !this.onSelectEpisode) {
+        if (this.isEpisodeOn(origIndex) || !this.onSelectEpisode) {
           this.showEpisodeTitle(ep.episode);
           return;
         }
-        this.onSelectEpisode(this.viewingSourceId, index);
+        this.onSelectEpisode(this.viewingSourceId, origIndex);
       })
+  }
+
+  @Builder
+  relatedSection() {
+    Column() {
+      Row() {
+        Text(this.relatedTitle)
+          .fontSize(AppTheme.FONT_MD)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+          .layoutWeight(1)
+
+        if (this.onViewAllRelated && this.related.length > 0) {
+          Row({ space: 2 }) {
+            Text('全部')
+              .fontSize(AppTheme.FONT_SM)
+              .fontColor(AppTheme.TEXT_MUTED)
+            AppIcon({
+              src: $r('sys.symbol.chevron_right'),
+              iconSize: 11,
+              color: AppTheme.TEXT_MUTED
+            })
+          }
+          .padding({ left: 8, top: 4, bottom: 4 })
+          .onClick(() => {
+            if (this.onViewAllRelated) {
+              this.onViewAllRelated();
+            }
+          })
+        }
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 14, bottom: 10 })
+
+      if (this.relateLoading && this.related.length === 0) {
+        Row() {
+          LoadingProgress().width(18).height(18).color(AppTheme.ACCENT)
+          Text('加载中...')
+            .fontSize(AppTheme.FONT_SM)
+            .fontColor(AppTheme.TEXT_MUTED)
+            .margin({ left: 8 })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .padding({ top: 12, bottom: 18 })
+      } else {
+        Scroll() {
+          Row({ space: AppTheme.SPACE_SM }) {
+            ForEach(this.related, (film: MovieBasicInfo) => {
+              FilmCard({
+                film: film,
+                cardWidth: this.isSplit ? 96 : 106,
+                onClickCard: (clicked: MovieBasicInfo) => {
+                  if (this.onOpenRelated) {
+                    this.onOpenRelated(clicked);
+                  }
+                }
+              })
+            }, (film: MovieBasicInfo, idx: number) => `${film.sourceId}_${film.id}_${film.sourceMid}_${idx}`)
+          }
+          .padding({ left: 12, right: 12, bottom: 16 })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .width('100%')
+        .nestedScroll({
+          scrollForward: NestedScrollMode.SELF_FIRST,
+          scrollBackward: NestedScrollMode.SELF_FIRST
+        })
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .margin({ top: 4 })
   }
 
   build() {
@@ -419,7 +539,13 @@ export struct PlayDetailPanel {
           actor: this.actor,
           sourceName: this.sourceName,
           plot: this.plot,
-          descriptor: this.descriptor
+          descriptor: this.descriptor,
+          canDanmaku: this.canDanmaku,
+          danmakuEnabled: this.danmakuEnabled,
+          canCast: this.canCast,
+          isCasting: this.isCasting,
+          onToggleDanmaku: this.onToggleDanmaku,
+          onCast: this.onCast
         })
       }
       .onAreaChange((_oldVal: Area, newVal: Area) => {
@@ -442,7 +568,13 @@ export struct PlayDetailPanel {
             ListItem() {
               this.epRow(row)
             }
-          }, (row: number) => `ep_row_${this.viewingSourceId}_${this.groupStart()}_${row}`)
+          }, (row: number) => `ep_row_${this.viewingSourceId}_${this.groupStart()}_${this.isReversed}_${row}`)
+        }
+      }
+
+      if (this.related.length > 0 || this.relateLoading) {
+        ListItem() {
+          this.relatedSection()
         }
       }
     }

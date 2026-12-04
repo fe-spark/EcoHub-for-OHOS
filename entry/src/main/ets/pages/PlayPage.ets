@@ -22,6 +22,7 @@ import { HttpClient } from '../common/network/HttpClient';
 import { SiteHeartbeat } from '../services/SiteHeartbeat';
 import { Breakpoint } from '../common/utils/Breakpoint';
 import { AppToast } from '../common/utils/AppToast';
+import { ServerCompat } from '../services/ServerCompat';
 
 @Entry
 @Component
@@ -55,6 +56,9 @@ struct PlayPage {
   @State private viewH: number = 9;
   @State private playerFull: boolean = false;
   @State private playerActive: boolean = true;
+  @State private castTrigger: number = 0;
+  @State private isCasting: boolean = false;
+  @StorageLink('SETTING_DANMAKU_ENABLED') private danmakuEnabled: boolean = true;
   @StorageLink('WINDOW_WIDTH') private windowWidth: number = 360;
   @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640;
   @StorageLink('WIDTH_BP') private widthBp: string = 'sm';
@@ -369,6 +373,20 @@ struct PlayPage {
   private hudBottomInset(): number {
     return (this.isLandscape() || this.playerFull) ? this.bottomInset : 0;
   }
+
+  private canDanmakuNow(): boolean {
+    return ServerCompat.getInstance().canDanmaku && this.filmId.trim().length > 0;
+  }
+
+  private toggleDanmaku(): void {
+    if (!this.canDanmakuNow()) {
+      return;
+    }
+    this.danmakuEnabled = !this.danmakuEnabled;
+    try {
+      AppToast.show(this.danmakuEnabled ? '已开启弹幕' : '已关闭弹幕');
+    } catch (_e) {}
+  }
   @Builder
   playTabItem(title: string, index: number) {
     Column() {
@@ -400,6 +418,7 @@ struct PlayPage {
       filmId: this.filmId,
       episode: this.episodeIndex + 1,
       filmTitle: this.name,
+      castTrigger: this.castTrigger,
       topInset: this.hudTopInset(),
       leftInset: this.hudLeftInset(),
       rightInset: this.hudRightInset(),
@@ -407,6 +426,9 @@ struct PlayPage {
       onBack: () => {
         if (this.playerFull) this.setPlayerFull(false);
         else { try { this.getUIContext().getRouter().back(); } catch (_e) {} }
+      },
+      onCastStateChange: (casting: boolean) => {
+        this.isCasting = casting;
       },
       onEnded: () => { if (this.settingAutoPlayNext && this.hasNext()) this.playNext(); },
       onPrev: () => this.playPrev(),
@@ -438,6 +460,7 @@ struct PlayPage {
       name: this.name,
       subTitle: this.subTitle,
       actor: this.actor,
+      sourceName: this.sourceName,
       plot: this.plot,
       descriptor: this.descriptor,
       sources: this.sources,
@@ -445,8 +468,19 @@ struct PlayPage {
       viewingSourceId: this.viewingSourceId,
       episodeIndex: this.episodeIndex,
       isSplit: this.isLandscape() && !this.playerFull,
+      canDanmaku: this.canDanmakuNow(),
+      danmakuEnabled: this.danmakuEnabled,
+      canCast: this.playUrl.trim().length > 0,
+      isCasting: this.isCasting,
+      related: this.related,
+      relateLoading: this.relateLoading,
+      relatedTitle: '相关推荐',
       onViewSource: (id: string) => { this.viewingSourceId = id; },
-      onSelectEpisode: (sourceId: string, index: number) => { this.selectEpisode(sourceId, index); }
+      onSelectEpisode: (sourceId: string, index: number) => { this.selectEpisode(sourceId, index); },
+      onToggleDanmaku: () => { this.toggleDanmaku(); },
+      onCast: () => { this.castTrigger += 1; },
+      onOpenRelated: (film: MovieBasicInfo) => { this.openRelated(film); },
+      onViewAllRelated: () => { this.activeTab = 1; }
     })
   }
 
@@ -469,7 +503,7 @@ struct PlayPage {
   @Builder
   sideTabs() {
     Row() {
-      this.playTabItem('详情', 0)
+      this.playTabItem('影视', 0)
       this.playTabItem('相关推荐', 1)
     }
     .width('100%')

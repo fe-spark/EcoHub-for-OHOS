@@ -13,6 +13,7 @@ export struct PlayerCastHud {
   @Prop phase: string = '';
   @Prop transportState: string = '';
   castSession: CastSession | null = null;
+  onStopCast?: () => void;
 
   @State private scrubPos: number = 0;
   @State private scrubbing: boolean = false;
@@ -159,16 +160,34 @@ export struct PlayerCastHud {
       .margin({ top: 10 })
       .alignItems(VerticalAlign.Center)
 
-      PlayerIconBtn({
-        src: this.isPaused() ? $r('sys.symbol.play_fill') : $r('sys.symbol.pause_fill'),
-        iconSize: 22,
-        boxSize: 44,
-        circle: true,
-        prominent: true,
-        canTap: this.canToggle(),
-        onTap: () => this.togglePause()
-      })
-        .margin({ top: 8 })
+      Row({ space: 16 }) {
+        PlayerIconBtn({
+          src: this.isPaused() ? $r('sys.symbol.play_fill') : $r('sys.symbol.pause_fill'),
+          iconSize: 22,
+          boxSize: 44,
+          circle: true,
+          prominent: true,
+          canTap: this.canToggle(),
+          onTap: () => this.togglePause()
+        })
+
+        if (this.onStopCast) {
+          PlayerIconBtn({
+            src: $r('sys.symbol.power'),
+            iconSize: 20,
+            boxSize: 40,
+            circle: true,
+            iconColor: AppTheme.DANGER,
+            onTap: () => {
+              if (this.onStopCast) {
+                this.onStopCast();
+              }
+            }
+          })
+        }
+      }
+      .margin({ top: 8 })
+      .alignItems(VerticalAlign.Center)
     }
     .width(268)
     .padding({
