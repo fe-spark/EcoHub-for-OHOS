@@ -24,6 +24,7 @@ export interface PlayerSkinEvents {
   onPanEnd: () => void;
   onPanCancel: () => void;
   onPip?: () => void;
+  onDanmakuTap?: () => void;
 }
 
 @Component
@@ -119,7 +120,8 @@ export struct PlayerSkinView {
       onPanMove: (e: GestureEvent) => { if (this.events) this.events.onPanMove(e); },
       onPanEnd: () => { if (this.events) this.events.onPanEnd(); },
       onPanCancel: () => { if (this.events) this.events.onPanCancel(); },
-      onPip: () => { if (this.events?.onPip) this.events.onPip(); }
+      onPip: () => { if (this.events?.onPip) this.events.onPip(); },
+      onDanmakuTap: () => { if (this.events?.onDanmakuTap) this.events.onDanmakuTap(); }
     })
       .width('100%')
       .height('100%')

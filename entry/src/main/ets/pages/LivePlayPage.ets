@@ -14,7 +14,6 @@ import { common } from '@kit.AbilityKit';
 import { VideoPlayer } from '../modules/player/VideoPlayer';
 import { PlayerBackBtn } from '../modules/player/PlayerControl';
 import { PlayDetailPanel } from '../components/film/PlayDetailPanel';
-import { FilmDetailHeader } from '../components/film/FilmDetailHeader';
 import { FormatUtil } from '../common/utils/FormatUtil';
 import { LivePlayRelatedView } from '../components/film/LivePlayRelatedView';
 import { LoadingView } from '../components/common/LoadingView';
@@ -491,11 +490,11 @@ struct LivePlayPage {
       Column() {
         this.playVideo()
 
-        // 竖屏非全屏：展示竖屏标准的侧边 Tabs
+        // 竖屏非全屏：直接展示详情面板（隐藏顶部 Tab 栏以释放首屏空间）
         if (this.isPortrait() && !this.playerFull) {
           Column().width('100%').height(8).backgroundColor(AppTheme.BG_ELEVATED)
           Column() {
-            this.sideTabs()
+            this.playDetail()
           }
           .layoutWeight(1)
           .width('100%')

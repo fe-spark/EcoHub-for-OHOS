@@ -28,6 +28,7 @@ export struct PlayerSkin {
   /** 弹幕加载状态：宽控制条在中间显示文字和状态点 */
   @Prop danmakuStatusText: string = '';
   @Prop danmakuStatusTone: string = DanmakuStatusTone.NONE;
+  onDanmakuTap?: () => void;
   @State private controlRowWidth: number = 0;
   @Prop hasPrev: boolean = false;
   @Prop hasNext: boolean = false;
@@ -299,15 +300,24 @@ export struct PlayerSkin {
               }
               Text(this.danmakuStatusText)
                 .fontSize(12)
-                .fontColor('rgba(255,255,255,0.6)')
+                .fontColor('rgba(255,255,255,0.65)')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .flexShrink(1)
+              if (this.canDanmaku) {
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(12)
+                  .fontColor(['rgba(255,255,255,0.55)'])
+              }
             }
             .layoutWeight(1)
-            .padding({ left: 12, right: 12 })
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .alignItems(VerticalAlign.Center)
-            .hitTestBehavior(HitTestMode.None)
+            .onClick(() => {
+              if (this.canDanmaku && this.onDanmakuTap) {
+                this.onDanmakuTap();
+              }
+            })
           } else {
             Blank()
           }

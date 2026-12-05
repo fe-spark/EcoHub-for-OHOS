@@ -1,5 +1,6 @@
 import { PlayerSettingsDialog } from './PlayerTip';
 import { PlayerScaleMode } from './PlayerScale';
+import { DanmakuStatusTone } from './DanmakuStatus';
 
 @Component
 export struct PlayerSpeedSheet {
@@ -8,9 +9,14 @@ export struct PlayerSpeedSheet {
   @Prop scaleMode: number = PlayerScaleMode.FIT;
   @Prop isPortrait: boolean = false;
   @Prop muted: boolean = false;
+  @Prop canDanmaku: boolean = false;
+  @Prop danmakuEnabled: boolean = true;
+  @Prop danmakuShortLabel: string = '';
+  @Prop danmakuStatusTone: string = DanmakuStatusTone.NONE;
   onPick: (index: number) => void = (_index: number) => {};
   onPickScale: (mode: number) => void = (_mode: number) => {};
   onToggleMute: () => void = () => {};
+  onOpenDanmaku?: () => void;
   onClosed: () => void = () => {};
   private dialog: CustomDialogController | null = null;
 
@@ -33,6 +39,10 @@ export struct PlayerSpeedSheet {
         scaleMode: this.scaleMode,
         isPortrait: this.isPortrait,
         muted: this.muted,
+        canDanmaku: this.canDanmaku,
+        danmakuEnabled: this.danmakuEnabled,
+        danmakuShortLabel: this.danmakuShortLabel,
+        danmakuStatusTone: this.danmakuStatusTone,
         onPickSpeed: (index: number) => {
           this.onPick(index);
         },
@@ -42,6 +52,7 @@ export struct PlayerSpeedSheet {
         onToggleMute: () => {
           this.onToggleMute();
         },
+        onOpenDanmaku: this.onOpenDanmaku,
         onClose: () => {
           this.close();
         }

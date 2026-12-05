@@ -11,9 +11,10 @@ import { AppOrientation } from '../common/utils/AppOrientation';
 import { PlayerWindow } from '../modules/player/PlayerWindow';
 import { common } from '@kit.AbilityKit';
 import { VideoPlayer } from '../modules/player/VideoPlayer';
+import { DanmakuLoadState, DanmakuStatusTone } from '../modules/player/DanmakuStatus';
+import { APP_KEY_DANMAKU_STATE, DanmakuCandidateSheet, defaultDanmakuLoadState } from '../modules/player/DanmakuCandidateSheet';
 import { PlayerBackBtn } from '../modules/player/PlayerControl';
 import { PlayDetailPanel } from '../components/film/PlayDetailPanel';
-import { FilmDetailHeader } from '../components/film/FilmDetailHeader';
 import { FilmGrid } from '../components/film/FilmGrid';
 import { LoadingView } from '../components/common/LoadingView';
 import { EmptyState } from '../components/common/EmptyState';
@@ -58,7 +59,12 @@ struct PlayPage {
   @State private playerActive: boolean = true;
   @State private castTrigger: number = 0;
   @State private isCasting: boolean = false;
+  @State private danmakuStatusTone: string = DanmakuStatusTone.NONE;
+  @State private danmakuShortLabel: string = '';
+  @State private danmakuReloadToken: number = 0;
+  @State private playReady: boolean = false;
   @StorageLink('SETTING_DANMAKU_ENABLED') private danmakuEnabled: boolean = true;
+  private danmakuSheetDialog: CustomDialogController | null = null;
   @StorageLink('WINDOW_WIDTH') private windowWidth: number = 360;
   @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640;
   @StorageLink('WIDTH_BP') private widthBp: string = 'sm';
@@ -141,6 +147,7 @@ struct PlayPage {
 
   onPageHide(): void {
     this.playerActive = false;
+    this.closeDanmakuSheet();
     if (this.lastCurrentTime > 0) this.persistHistory(this.lastCurrentTime, this.lastDuration);
   }
 
@@ -149,9 +156,24 @@ struct PlayPage {
     return false;
   }
   aboutToDisappear(): void {
+    this.closeDanmakuSheet();
+    this.resetDanmakuState();
     if (this.playerFull) this.setPlayerFull(false);
     if (this.lastCurrentTime > 0) this.persistHistory(this.lastCurrentTime, this.lastDuration);
     SourceGuard.offReconnect(this.reconnectCb);
+  }
+
+  private closeDanmakuSheet(): void {
+    if (this.danmakuSheetDialog) {
+      this.danmakuSheetDialog.close();
+      this.danmakuSheetDialog = null;
+    }
+  }
+
+  private resetDanmakuState(): void {
+    this.danmakuStatusTone = DanmakuStatusTone.NONE;
+    this.danmakuShortLabel = '';
+    AppStorage.setOrCreate<DanmakuLoadState>(APP_KEY_DANMAKU_STATE, defaultDanmakuLoadState());
   }
 
   private setPlayerFull(full: boolean, isPortrait: boolean = false, isLandscape: boolean = false): void {
@@ -207,6 +229,7 @@ struct PlayPage {
       this.playTitle = `${detail.name} · ${info.current.episode}`;
       this.sourceName = this.findSource(this.playingSourceId)?.name || '默认源';
       this.errorText = '';
+      this.playReady = true;
       this.persistEnabled = true;
       this.persistHistory();
     } catch (err) {
@@ -248,6 +271,7 @@ struct PlayPage {
   private selectEpisode(sourceId: string, index: number): void {
     const source = this.findSource(sourceId);
     if (!source || index < 0 || index >= source.linkList.length) return;
+    this.closeDanmakuSheet();
     const episode: MovieUrlInfo = source.linkList[index];
     this.playingSourceId = sourceId;
     this.viewingSourceId = sourceId;
@@ -288,11 +312,6 @@ struct PlayPage {
     this.selectEpisode(this.playingSourceId, this.episodeIndex + 1);
   }
 
-  private currentEpisodeName(): string {
-    const source = this.findSource(this.playingSourceId);
-    return (source && this.episodeIndex < source.linkList.length) ? source.linkList[this.episodeIndex].episode : '';
-  }
-
   private persistHistory(currentTime?: number, duration?: number): void {
     if (!this.persistEnabled || !this.filmId || !this.name || !ServerConfigManager.getInstance().storageScope()) return;
     const seq = ++this.historySeq, filmId = this.filmId, sourceId = this.playingSourceId;
@@ -316,6 +335,9 @@ struct PlayPage {
   private async openRelated(film: MovieBasicInfo): Promise<void> {
     const id = FormatUtil.filmId(film);
     if (!id || id === this.filmId) return;
+    this.closeDanmakuSheet();
+    this.resetDanmakuState();
+    this.playReady = false;
     this.filmId = id;
     this.name = '';
     this.sources = [];
@@ -387,6 +409,38 @@ struct PlayPage {
       AppToast.show(this.danmakuEnabled ? '已开启弹幕' : '已关闭弹幕');
     } catch (_e) {}
   }
+
+  private openDanmakuSheet(): void {
+    if (!this.canDanmakuNow()) {
+      return;
+    }
+    if (this.danmakuSheetDialog) {
+      this.danmakuSheetDialog.close();
+      this.danmakuSheetDialog = null;
+    }
+    this.danmakuSheetDialog = new CustomDialogController({
+      builder: DanmakuCandidateSheet({
+        filmId: this.filmId,
+        episode: this.episodeIndex + 1,
+        isSplit: this.isLandscape() && !this.playerFull,
+        onToggleEnabled: () => {
+          this.toggleDanmaku();
+        },
+        onReload: () => {
+          this.danmakuReloadToken += 1;
+        }
+      }),
+      autoCancel: true,
+      alignment: DialogAlignment.Bottom,
+      customStyle: true,
+      backgroundColor: Color.Transparent,
+      maskColor: 'rgba(0, 0, 0, 0.45)',
+      cancel: () => {
+        this.danmakuSheetDialog = null;
+      }
+    });
+    this.danmakuSheetDialog.open();
+  }
   @Builder
   playTabItem(title: string, index: number) {
     Column() {
@@ -415,9 +469,17 @@ struct PlayPage {
       pageActive: this.playerActive,
       hasPrev: this.hasPrev(),
       hasNext: this.hasNext(),
-      filmId: this.filmId,
+      filmId: this.playReady ? this.filmId : '',
       episode: this.episodeIndex + 1,
       filmTitle: this.name,
+      danmakuReloadToken: this.danmakuReloadToken,
+      onDanmakuStateChange: (state: DanmakuLoadState) => {
+        this.danmakuStatusTone = state.status ? state.status.tone : DanmakuStatusTone.NONE;
+        this.danmakuShortLabel = state.status ? state.status.shortLabel : '';
+      },
+      onOpenDanmakuSheet: () => {
+        this.openDanmakuSheet();
+      },
       castTrigger: this.castTrigger,
       topInset: this.hudTopInset(),
       leftInset: this.hudLeftInset(),
@@ -470,6 +532,8 @@ struct PlayPage {
       isSplit: this.isLandscape() && !this.playerFull,
       canDanmaku: this.canDanmakuNow(),
       danmakuEnabled: this.danmakuEnabled,
+      danmakuStatusTone: this.danmakuStatusTone,
+      danmakuShortLabel: this.danmakuShortLabel,
       canCast: this.playUrl.trim().length > 0,
       isCasting: this.isCasting,
       related: this.related,
@@ -477,7 +541,7 @@ struct PlayPage {
       relatedTitle: '相关推荐',
       onViewSource: (id: string) => { this.viewingSourceId = id; },
       onSelectEpisode: (sourceId: string, index: number) => { this.selectEpisode(sourceId, index); },
-      onToggleDanmaku: () => { this.toggleDanmaku(); },
+      onToggleDanmaku: () => { this.openDanmakuSheet(); },
       onCast: () => { this.castTrigger += 1; },
       onOpenRelated: (film: MovieBasicInfo) => { this.openRelated(film); },
       onViewAllRelated: () => { this.activeTab = 1; }
@@ -529,11 +593,11 @@ struct PlayPage {
       Column() {
         this.playVideo()
 
-        // 竖屏非全屏：展示竖屏标准的侧边 Tabs
+        // 竖屏非全屏：直接展示详情面板（隐藏顶部 Tab 栏以释放首屏空间）
         if (this.isPortrait() && !this.playerFull) {
           Column().width('100%').height(8).backgroundColor(AppTheme.BG_ELEVATED)
           Column() {
-            this.sideTabs()
+            this.playDetail()
           }
           .layoutWeight(1)
           .width('100%')

@@ -29,6 +29,7 @@ export interface PlayerActionHost {
   onPrev?: () => void;
   onNext?: () => void;
   onPip?: () => void;
+  onDanmakuTap?: () => void;
   isCasting: () => boolean;
   canPlay: () => boolean;
   isPlaying: () => boolean;
@@ -240,7 +241,8 @@ export class PlayerActionCoordinator {
         host.setDragging(false);
         host.pulseHud();
       },
-      onPip: host.onPip
+      onPip: host.onPip,
+      onDanmakuTap: host.onDanmakuTap
     };
   }
 }

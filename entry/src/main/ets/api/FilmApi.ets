@@ -11,6 +11,7 @@ import {
   HomeData,
   MovieBasicInfo,
   PlayInfo,
+  DanmakuCandidate,
   DanmakuComment,
   DanmakuMeta,
   SearchResult,
@@ -289,16 +290,44 @@ export class FilmApi {
       return null;
     }
     const row = ApiParser.asRecord(value);
+    const rawCandidates = row['candidates'];
+    const candidates: DanmakuCandidate[] = [];
+    if (Array.isArray(rawCandidates)) {
+      for (let i = 0; i < rawCandidates.length; i++) {
+        const item = ApiParser.asRecord(rawCandidates[i] as Object);
+        const animeTitle = ApiParser.str(item, 'animeTitle').trim();
+        const episodeId = ApiParser.num(item, 'episodeId');
+        if (episodeId > 0 && animeTitle !== '') {
+          candidates.push({
+            animeId: ApiParser.num(item, 'animeId'),
+            animeTitle: animeTitle,
+            episodeId: episodeId,
+            episodeTitle: ApiParser.str(item, 'episodeTitle').trim(),
+            episodeCount: ApiParser.num(item, 'episodeCount')
+          });
+        }
+      }
+    }
     return {
       local: ApiParser.num(row, 'local'),
       network: ApiParser.num(row, 'network'),
       networkStatus: ApiParser.str(row, 'networkStatus'),
-      networkReason: ApiParser.str(row, 'networkReason')
+      networkReason: ApiParser.str(row, 'networkReason'),
+      networkCached: FilmApi.toFlag(row['networkCached']),
+      matchedAnimeId: ApiParser.num(row, 'matchedAnimeId'),
+      matchedAnime: ApiParser.str(row, 'matchedAnime').trim(),
+      candidates: candidates
     };
   }
 
-  /** 获取弹幕列表及响应顶层的 meta；接口返回失败码或网络异常时抛出，由调用方转成弹幕加载状态 */
-  static async getDanmaku(mid: string, episode: number, title: string): Promise<DanmakuLoadResult> {
+  /** 获取弹幕列表及响应顶层的 meta；支持传入手动指定的 animeId / animeTitle */
+  static async getDanmaku(
+    mid: string,
+    episode: number,
+    title: string,
+    animeId: number = 0,
+    animeTitle: string = ''
+  ): Promise<DanmakuLoadResult> {
     if (!ServerCompat.getInstance().canDanmaku || !mid || mid.trim().length === 0) {
       console.info('[Danmaku] 当前非 V3 协议或缺少影片ID，跳过请求');
       return { list: [], meta: null };
@@ -307,6 +336,12 @@ export class FilmApi {
       .set('mid', mid)
       .set('episode', episode)
       .set('title', title);
+    if (animeId > 0) {
+      params.set('animeId', animeId);
+    }
+    if (animeTitle.trim() !== '') {
+      params.set('animeTitle', animeTitle.trim());
+    }
     const ep = ServerCompat.getInstance().endpoint(ApiEndpoint.DANMAKU);
     console.info(`[Danmaku] 请求弹幕: ep=${ep} mid=${mid} epNum=${episode} title=${title}`);
     const res = await HttpClient.getInstance().get(ep, params);

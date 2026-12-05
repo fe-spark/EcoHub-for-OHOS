@@ -5,6 +5,7 @@ import { FilmDetailDialog } from '../dialogs/FilmDetailDialog';
 import { FavoriteManager } from '../../services/FavoriteManager';
 import { FormatUtil } from '../../common/utils/FormatUtil';
 import { AppToast } from '../../common/utils/AppToast';
+import { DanmakuStatusDot, DanmakuStatusTone } from '../../modules/player/DanmakuStatus';
 
 @Component
 struct DetailActionBtn {
@@ -12,31 +13,62 @@ struct DetailActionBtn {
   @Prop label: string = '';
   @Prop active: boolean = false;
   @Prop canTap: boolean = true;
+  @Prop statusTone: string = DanmakuStatusTone.NONE;
+  @Prop statusSuffix: string = '';
   onTap?: () => void;
 
+  private superscriptColor(): string {
+    if (this.statusTone === DanmakuStatusTone.ERROR) {
+      return '#FF7875';
+    }
+    if (this.statusTone === DanmakuStatusTone.WARN) {
+      return '#FFD666';
+    }
+    return this.active ? 'rgba(250, 140, 22, 0.80)' : AppTheme.TEXT_MUTED;
+  }
+
   build() {
-    Column({ space: 6 }) {
+    Row() {
+      if (this.statusTone !== DanmakuStatusTone.NONE) {
+        DanmakuStatusDot({ tone: this.statusTone })
+          .margin({ right: 5 })
+          .flexShrink(0)
+      }
       AppIcon({
         src: this.icon,
-        iconSize: 20,
+        iconSize: 16,
         color: this.active ? AppTheme.ACCENT : AppTheme.TEXT_PRIMARY
       })
       Text(this.label)
-        .fontSize(AppTheme.FONT_SM)
-        .fontWeight(this.active ? FontWeight.Bold : FontWeight.Regular)
+        .fontSize(12.5)
+        .fontWeight(this.active ? FontWeight.Bold : FontWeight.Medium)
         .fontColor(this.active ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY)
         .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .flexShrink(1)
+        .margin({ left: 4 })
+      if (this.statusSuffix !== '') {
+        Text(this.statusSuffix)
+          .fontSize(AppTheme.FONT_2XS)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.superscriptColor())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .flexShrink(1)
+          .margin({ left: 2, bottom: 7 })
+      }
     }
     .layoutWeight(1)
-    .alignItems(HorizontalAlign.Center)
-    .justifyContent(FlexAlign.Center)
-    .padding({ top: 8, bottom: 8, left: 4, right: 4 })
+    .height(36)
+    .padding({ left: 6, right: 6 })
     .margin({ left: 3, right: 3 })
-    .backgroundColor(this.active ? AppTheme.ACCENT_SOFT : Color.Transparent)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .backgroundColor(this.active ? AppTheme.ACCENT_SOFT : AppTheme.BG_CARD)
     .borderRadius(AppTheme.RADIUS_MD)
     .border({
-      width: this.active ? 0.5 : 0,
-      color: 'rgba(250, 140, 22, 0.35)'
+      width: 0.5,
+      color: this.active ? 'rgba(250, 140, 22, 0.35)' : AppTheme.BORDER
     })
     .opacity(this.canTap ? 1 : 0.4)
     .onClick(() => {
@@ -59,6 +91,8 @@ export struct FilmDetailHeader {
   @Prop @Watch('onDataChange') descriptor: MovieDescriptor | null = null;
   @Prop canDanmaku: boolean = false;
   @Prop danmakuEnabled: boolean = true;
+  @Prop danmakuStatusTone: string = DanmakuStatusTone.NONE;
+  @Prop danmakuShortLabel: string = '';
   @Prop canCast: boolean = false;
   @Prop isCasting: boolean = false;
   onToggleDanmaku?: () => void;
@@ -169,19 +203,9 @@ export struct FilmDetailHeader {
     return raw.replace(/\s*[，,、]\s*/g, ' / ');
   }
 
-  private summaryPreview(): string {
-    if (this.cleanPlot !== '') {
-      return this.cleanPlot.replace(/\s+/g, ' ').trim();
-    }
-    const actor = this.actorText();
-    if (actor !== '') {
-      return `主演：${actor}`;
-    }
-    const director = this.directorText();
-    if (director !== '') {
-      return `导演：${director}`;
-    }
-    return '';
+  private compactMetaSummary(): string {
+    const tags = this.metaTagsList();
+    return tags.length > 0 ? tags.join(' · ') : '';
   }
 
   private async syncFavState(): Promise<void> {
@@ -197,15 +221,19 @@ export struct FilmDetailHeader {
   }
 
   private async handleToggleFavorite(): Promise<void> {
-    if (!this.filmId || !this.name) return;
+    const targetId = this.filmId;
+    if (!targetId || !this.name) return;
     const item: FavoriteItem = {
-      id: this.filmId, name: this.name, picture: this.picture,
+      id: targetId, name: this.name, picture: this.picture,
       cName: this.descriptor?.cName || '', remarks: this.descriptor?.remarks || '',
       year: this.descriptor?.year || '', area: this.descriptor?.area || '',
       subTitle: this.subTitle, actor: this.actor, director: this.descriptor?.director || '',
       createdAt: Date.now()
     };
     const next: boolean = await FavoriteManager.toggleFavorite(item);
+    if (this.filmId !== targetId) {
+      return;
+    }
     this.isFav = next;
     try {
       AppToast.show(next ? '已加入收藏' : '已取消收藏');
@@ -214,15 +242,15 @@ export struct FilmDetailHeader {
 
   build() {
     Column() {
-      // 1. 片名与详情入口行（左侧片名最多2行；右侧评分微标 + 详情入口打开详细信息弹窗）
+      // 1. 片名与详情入口行（单行紧凑排版；右侧评分微标 + 详情入口打开详细信息弹窗）
       Row() {
         Text(this.name)
-          .fontSize(AppTheme.FONT_XL)
+          .fontSize(17)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppTheme.TEXT_PRIMARY)
-          .maxLines(2)
+          .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .lineHeight(24)
+          .lineHeight(22)
           .layoutWeight(1)
 
         Row({ space: 6 }) {
@@ -243,7 +271,7 @@ export struct FilmDetailHeader {
 
           Row({ space: 2 }) {
             Text('详情')
-              .fontSize(AppTheme.FONT_MD)
+              .fontSize(13)
               .fontColor(AppTheme.TEXT_SECONDARY)
             AppIcon({
               src: $r('sys.symbol.chevron_right'),
@@ -254,96 +282,73 @@ export struct FilmDetailHeader {
           .alignItems(VerticalAlign.Center)
         }
         .alignItems(VerticalAlign.Center)
-        .margin({ left: 10 })
-        .padding({ left: 4, right: 2, top: 3, bottom: 3 })
+        .margin({ left: 8 })
+        .padding({ left: 4, right: 2, top: 2, bottom: 2 })
         .onClick(() => {
           this.openDetailDialog();
         })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
-      .padding({ left: 12, right: 12, top: 10, bottom: 6 })
+      .padding({ left: 12, right: 12, top: 8, bottom: 4 })
 
-      // 2. 元数据标签胶囊行
-      if (this.metaTagsList().length > 0) {
-        Flex({ wrap: FlexWrap.Wrap }) {
-          ForEach(this.metaTagsList(), (tag: string) => {
-            Text(tag)
-              .fontSize(AppTheme.FONT_SM)
-              .fontColor(AppTheme.TEXT_SECONDARY)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .backgroundColor(AppTheme.BG_CARD)
-              .borderRadius(AppTheme.RADIUS_SM)
-              .border({ width: 0.5, color: AppTheme.BORDER })
-              .margin({ right: 6, bottom: 6 })
-          }, (tag: string) => tag)
-        }
-        .width('100%')
-        .padding({ left: 12, right: 12, top: 2, bottom: 4 })
-      }
-
-      // 3. 剧情简介预览（最多3行，点击查看完整简介）
-      if (this.summaryPreview() !== '') {
-        Text(this.summaryPreview())
-          .fontSize(AppTheme.FONT_BASE)
+      // 2. 单行元数据 + 简介摘要（点击弹出完整详情）
+      if (this.compactMetaSummary() !== '') {
+        Text(this.compactMetaSummary())
+          .fontSize(12.5)
           .fontColor(AppTheme.TEXT_SECONDARY)
-          .lineHeight(20)
-          .maxLines(3)
+          .lineHeight(18)
+          .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
-          .padding({ left: 12, right: 12, top: 2, bottom: 10 })
+          .padding({ left: 12, right: 12, top: 0, bottom: 8 })
           .onClick(() => {
             this.openDetailDialog();
           })
       }
 
-      // 4. 快捷操作卡片（弹幕、收藏、投屏）
-      Column() {
-        Row() {
-          if (this.canDanmaku) {
-            DetailActionBtn({
-              icon: $r('sys.symbol.ellipsis_message_1'),
-              label: '弹幕',
-              active: this.danmakuEnabled,
-              canTap: true,
-              onTap: () => {
-                if (this.onToggleDanmaku) {
-                  this.onToggleDanmaku();
-                }
-              }
-            })
-          }
-
+      // 3. 轻量横向操作条（弹幕、收藏、投屏）
+      Row() {
+        if (this.canDanmaku) {
           DetailActionBtn({
-            icon: this.isFav ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'),
-            label: this.isFav ? '已收藏' : '收藏',
-            active: this.isFav,
+            icon: $r('sys.symbol.ellipsis_message_1'),
+            label: '弹幕',
+            active: this.danmakuEnabled,
             canTap: true,
+            statusTone: this.danmakuEnabled ? this.danmakuStatusTone : DanmakuStatusTone.NONE,
+            statusSuffix: !this.danmakuEnabled ? '已关' : this.danmakuShortLabel,
             onTap: () => {
-              this.handleToggleFavorite();
-            }
-          })
-
-          DetailActionBtn({
-            icon: $r('sys.symbol.wireless_projection'),
-            label: this.isCasting ? '投屏中' : '投屏',
-            active: this.isCasting,
-            canTap: this.canCast,
-            onTap: () => {
-              if (this.onCast) {
-                this.onCast();
+              if (this.onToggleDanmaku) {
+                this.onToggleDanmaku();
               }
             }
           })
         }
-        .width('100%')
-        .padding({ top: 6, bottom: 6, left: 5, right: 5 })
-        .backgroundColor(AppTheme.BG_CARD)
-        .borderRadius(AppTheme.RADIUS_LG)
-        .border({ width: 0.5, color: AppTheme.BORDER })
+
+        DetailActionBtn({
+          icon: this.isFav ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'),
+          label: this.isFav ? '已收藏' : '收藏',
+          active: this.isFav,
+          canTap: true,
+          onTap: () => {
+            this.handleToggleFavorite();
+          }
+        })
+
+        DetailActionBtn({
+          icon: $r('sys.symbol.wireless_projection'),
+          label: this.isCasting ? '投屏中' : '投屏',
+          active: this.isCasting,
+          canTap: this.canCast,
+          onTap: () => {
+            if (this.onCast) {
+              this.onCast();
+            }
+          }
+        })
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 2, bottom: 12 })
+      .padding({ left: 9, right: 9, top: 0, bottom: 10 })
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
