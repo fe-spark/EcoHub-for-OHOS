@@ -4,6 +4,8 @@ import { PlayerSpeed } from './PlayerSpeed';
 import { AppIcon } from '../../components/common/AppIcon';
 import { PlayerTipKind } from './PlayerPan';
 import { PlayerScale, PlayerScaleItem, PlayerScaleMode } from './PlayerScale';
+import { DanmakuLoadState, DanmakuStatusDot, DanmakuStatusTone } from './DanmakuStatus';
+import { APP_KEY_DANMAKU_STATE, defaultDanmakuLoadState } from './DanmakuCandidateSheet';
 
 @Component
 export struct PlayerTip {
@@ -332,253 +334,40 @@ export struct PlayerErrorPad {
 }
 
 @CustomDialog
-export struct PlayerSpeedDialog {
-  controller?: CustomDialogController
-  speedLabel: string = '1.0x'
-  onPickSpeed: (index: number) => void = (_index: number) => {}
-  onClose?: () => void;
-  @StorageLink('SAFE_INSET_BOTTOM') private bottomInset: number = 16;
-  @StorageLink('SAFE_INSET_RIGHT') private rightInset: number = 0;
-  @StorageLink('SAFE_INSET_TOP') private topInset: number = 0;
-  @StorageLink('WINDOW_WIDTH') private windowWidth: number = 360;
-  @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640;
-
-  private isLandscape(): boolean {
-    return this.windowWidth > this.windowHeight && this.windowHeight > 0;
-  }
-
-  build() {
-      Column() {
-        // 1. 顶部标题栏：图标 + 标题 + 当前倍速徽章 + 关闭按钮
-        Row() {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.video_speed'))
-              .fontSize(18)
-              .fontColor([AppTheme.ACCENT])
-            Text('播放速度')
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor('#FFFFFF')
-          }
-          .alignItems(VerticalAlign.Center)
-
-          Blank()
-
-          Row({ space: 8 }) {
-            Row() {
-              Text(this.speedLabel === '1.0x' ? '1.0x 标准' : this.speedLabel)
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(AppTheme.ACCENT)
-            }
-            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-            .backgroundColor('rgba(0, 180, 216, 0.14)')
-            .borderRadius(10)
-            .border({ width: 0.5, color: 'rgba(0, 180, 216, 0.28)' })
-
-            // 关闭按钮
-            Column() {
-              SymbolGlyph($r('sys.symbol.xmark'))
-                .fontSize(12)
-                .fontColor(['rgba(255, 255, 255, 0.65)'])
-            }
-            .width(26)
-            .height(26)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-            .backgroundColor('rgba(255, 255, 255, 0.08)')
-            .borderRadius(13)
-            .onClick(() => {
-              if (this.onClose) {
-                this.onClose();
-              } else if (this.controller) {
-                this.controller.close();
-              }
-            })
-          }
-          .alignItems(VerticalAlign.Center)
-        }
-        .width('100%')
-        .padding({ bottom: 14 })
-
-        // 2. 倍速单行流线胶囊轨道 (水平顺畅滑动，杜绝网格破洞缺角)
-        Scroll() {
-          Row({ space: 8 }) {
-            ForEach(PlayerSpeed.labels(), (label: string, index: number) => {
-              Row() {
-                Text(label === '1.0x' ? '1.0x 标准' : label)
-                  .fontSize(13)
-                  .fontWeight(this.speedLabel === label ? FontWeight.Bold : FontWeight.Medium)
-                  .fontColor(this.speedLabel === label ? '#FFFFFF' : 'rgba(255, 255, 255, 0.85)')
-                  .lineHeight(15)
-              }
-              .height(36)
-              .padding({ left: 14, right: 14 })
-              .justifyContent(FlexAlign.Center)
-              .alignItems(VerticalAlign.Center)
-              .backgroundColor(this.speedLabel === label ? AppTheme.ACCENT : 'rgba(255, 255, 255, 0.08)')
-              .borderRadius(18)
-              .border({
-                width: 0.5,
-                color: this.speedLabel === label ? AppTheme.ACCENT : 'rgba(255, 255, 255, 0.12)'
-              })
-              .shadow(this.speedLabel === label ? { radius: 8, color: 'rgba(0, 180, 216, 0.35)', offsetY: 2 } : { radius: 0, color: Color.Transparent })
-              .onClick(() => {
-                this.onPickSpeed(index);
-                if (this.controller) {
-                  this.controller.close();
-                }
-              })
-            }, (label: string) => `spd_p_${label}`)
-          }
-          .padding({ left: 2, right: 2, top: 2, bottom: 4 })
-        }
-        .width('100%')
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
-      }
-      .width('calc(100% - 32vp)')
-      .constraintSize({ maxWidth: 520 })
-      .margin({ left: 16, right: 16, bottom: Math.max(16, this.bottomInset + 8) })
-      .padding({ left: 18, right: 18, top: 16, bottom: 16 })
-      .backgroundColor('rgba(24, 26, 34, 0.94)')
-      .borderRadius(20)
-      .border({ width: 0.5, color: 'rgba(255, 255, 255, 0.16)' })
-      .shadow({ radius: 24, color: 'rgba(0, 0, 0, 0.45)', offsetY: 8 })
-  }
-}
-@CustomDialog
-export struct PlayerScaleDialog {
-  controller?: CustomDialogController
-  scaleMode: number = PlayerScaleMode.FIT
-  isPortrait: boolean = false
-  onPickScale: (mode: number) => void = (_mode: number) => {}
-  @StorageLink('SAFE_INSET_BOTTOM') private bottomInset: number = 16;
-  @StorageLink('SAFE_INSET_RIGHT') private rightInset: number = 0;
-  @StorageLink('SAFE_INSET_TOP') private topInset: number = 0;
-  @StorageLink('WINDOW_WIDTH') private windowWidth: number = 360;
-  @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640;
-
-  private isLandscape(): boolean {
-    return this.windowWidth > this.windowHeight && this.windowHeight > 0;
-  }
-
-  build() {
-      Column() {
-        Row() {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.full_screen'))
-              .fontSize(18)
-              .fontColor([AppTheme.ACCENT])
-            Text('画面填充')
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor('#FFFFFF')
-          }
-          .alignItems(VerticalAlign.Center)
-
-          Blank()
-
-          Row({ space: 8 }) {
-            Row() {
-              Text(PlayerScale.label(this.scaleMode, this.isPortrait))
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(AppTheme.ACCENT)
-            }
-            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-            .backgroundColor('rgba(0, 180, 216, 0.14)')
-            .borderRadius(10)
-            .border({ width: 0.5, color: 'rgba(0, 180, 216, 0.28)' })
-
-            Column() {
-              SymbolGlyph($r('sys.symbol.xmark'))
-                .fontSize(12)
-                .fontColor(['rgba(255, 255, 255, 0.65)'])
-            }
-            .width(26)
-            .height(26)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-            .backgroundColor('rgba(255, 255, 255, 0.08)')
-            .borderRadius(13)
-            .onClick(() => {
-              if (this.controller) {
-                this.controller.close();
-              }
-            })
-          }
-          .alignItems(VerticalAlign.Center)
-        }
-        .width('100%')
-        .padding({ bottom: 14 })
-
-        Row({ space: 10 }) {
-          ForEach(PlayerScale.items(this.isPortrait), (item: PlayerScaleItem) => {
-            Column({ space: 3 }) {
-              Text(item.label)
-                .fontSize(13)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.scaleMode === item.mode ? '#FFFFFF' : 'rgba(255, 255, 255, 0.85)')
-              Text(item.desc)
-                .fontSize(10)
-                .fontColor(this.scaleMode === item.mode ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.45)')
-            }
-            .layoutWeight(1)
-            .height(52)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-            .backgroundColor(this.scaleMode === item.mode ? AppTheme.ACCENT : 'rgba(255, 255, 255, 0.08)')
-            .borderRadius(14)
-            .border({
-              width: 0.5,
-              color: this.scaleMode === item.mode ? AppTheme.ACCENT : 'rgba(255, 255, 255, 0.12)'
-            })
-            .shadow(this.scaleMode === item.mode ? { radius: 8, color: 'rgba(0, 180, 216, 0.35)', offsetY: 2 } : { radius: 0, color: Color.Transparent })
-            .onClick(() => {
-              this.onPickScale(item.mode);
-              if (this.controller) {
-                this.controller.close();
-              }
-            })
-          }, (item: PlayerScaleItem) => `scale_p_${item.mode}`)
-        }
-        .width('100%')
-      }
-      .width('calc(100% - 32vp)')
-      .constraintSize({ maxWidth: 520 })
-      .margin({ left: 16, right: 16, bottom: Math.max(16, this.bottomInset + 8) })
-      .padding({ left: 18, right: 18, top: 16, bottom: 16 })
-      .backgroundColor('rgba(24, 26, 34, 0.94)')
-      .borderRadius(20)
-      .border({ width: 0.5, color: 'rgba(255, 255, 255, 0.16)' })
-      .shadow({ radius: 24, color: 'rgba(0, 0, 0, 0.45)', offsetY: 8 })
-  }
-}
-
-@CustomDialog
 export struct PlayerSettingsDialog {
   controller?: CustomDialogController
   speedLabel: string = '1.0x'
   scaleMode: number = PlayerScaleMode.FIT
   isPortrait: boolean = false
   muted: boolean = false
+  canDanmaku: boolean = false
+  danmakuEnabled: boolean = true
+  danmakuShortLabel: string = ''
+  danmakuStatusTone: string = DanmakuStatusTone.NONE
   onPickSpeed: (index: number) => void = (_index: number) => {}
   onPickScale: (mode: number) => void = (_mode: number) => {}
   onToggleMute: () => void = () => {}
+  onOpenDanmaku?: () => void
   onClose?: () => void
   @State private currentSpeed: string = '1.0x'
   @State private currentScale: number = 0
   @State private currentMuted: boolean = false
+  @StorageProp(APP_KEY_DANMAKU_STATE) private liveDanmakuState: DanmakuLoadState = defaultDanmakuLoadState()
+  @StorageLink('SETTING_DANMAKU_ENABLED') private liveDanmakuEnabled: boolean = true
   @StorageLink('SAFE_INSET_BOTTOM') private bottomInset: number = 16
-  @StorageLink('WINDOW_WIDTH') private windowWidth: number = 360
-  @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640
 
   aboutToAppear(): void {
     this.currentSpeed = this.speedLabel
     this.currentScale = this.scaleMode
     this.currentMuted = this.muted
+  }
+
+  private liveStatusTone(): string {
+    return this.liveDanmakuState.status ? this.liveDanmakuState.status.tone : this.danmakuStatusTone;
+  }
+
+  private liveShortLabel(): string {
+    return this.liveDanmakuState.status ? this.liveDanmakuState.status.shortLabel : this.danmakuShortLabel;
   }
 
   private close(): void {
@@ -729,6 +518,49 @@ export struct PlayerSettingsDialog {
         this.currentMuted = !this.currentMuted
         this.onToggleMute()
       })
+
+      if (this.canDanmaku && this.onOpenDanmaku) {
+        Row() {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.ellipsis_message_1'))
+              .fontSize(18)
+              .fontColor(['#FFFFFF'])
+            Text('弹幕与选片')
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#FFFFFF')
+          }
+          .alignItems(VerticalAlign.Center)
+
+          Blank()
+
+          Row({ space: 6 }) {
+            if (this.liveDanmakuEnabled && this.liveStatusTone() !== DanmakuStatusTone.NONE) {
+              DanmakuStatusDot({ tone: this.liveStatusTone() })
+            }
+            Text(!this.liveDanmakuEnabled ? '已关闭' : (this.liveShortLabel() !== '' ? this.liveShortLabel() : '已开启'))
+              .fontSize(12)
+              .fontColor('rgba(255, 255, 255, 0.80)')
+              .maxLines(1)
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(12)
+              .fontColor(['rgba(255, 255, 255, 0.55)'])
+          }
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .height(44)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor('rgba(255, 255, 255, 0.08)')
+        .borderRadius(14)
+        .onClick(() => {
+          const cb = this.onOpenDanmaku
+          this.close()
+          if (cb) {
+            cb()
+          }
+        })
+      }
     }
     .width('calc(100% - 32vp)')
     .constraintSize({ maxWidth: 520 })

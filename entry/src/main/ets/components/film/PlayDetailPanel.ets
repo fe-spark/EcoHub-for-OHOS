@@ -1,16 +1,19 @@
-import { MovieDescriptor, MovieUrlInfo, PlaySource } from '../../types/FilmModels';
+import { MovieBasicInfo, MovieDescriptor, MovieUrlInfo, PlaySource } from '../../types/FilmModels';
 import { AppTheme } from '../../common/constants/AppTheme';
 import { Breakpoint } from '../../common/utils/Breakpoint';
 import { AppIcon } from '../common/AppIcon';
 import { FilmDetailHeader } from './FilmDetailHeader';
-import { PlayGroupBar } from './PlayGroupBar';
+import { EpisodeEntry, PlayEpisodeHelper, PlaySourceStrip } from './PlayGroupBar';
+import { PlayEpisodeSheet } from './PlayEpisodeSheet';
+import { FilmCard } from './FilmCard';
+import { DanmakuStatusTone } from '../../modules/player/DanmakuStatus';
 
-const GROUP_SIZE = 100;
-const EPISODE_MIN_H = 44, EP_COLS_COMPACT = 3, EP_COLS_WIDE = 2, EP_NAME_WIDE_LEN = 6;
-
+/**
+ * 播放页详情面板：紧凑头部 + 播放源条 + 横向单行速选 + 半屏抽屉 + 相关推荐
+ */
 @Component
 export struct PlayDetailPanel {
-  @Prop filmId: string = '';
+  @Prop @Watch('onFilmIdChange') filmId: string = '';
   @Prop picture: string = '';
   @Prop name: string = '';
   @Prop subTitle: string = '';
@@ -22,394 +25,406 @@ export struct PlayDetailPanel {
   @Prop @Watch('onPlayIndexChange') playingSourceId: string = '';
   @Prop @Watch('onViewSourceChange') viewingSourceId: string = '';
   @Prop @Watch('onPlayIndexChange') episodeIndex: number = 0;
-  @Prop @Watch('onSplitChange') isSplit: boolean = false;
+  @Prop isSplit: boolean = false;
+  @Prop canDanmaku: boolean = false;
+  @Prop danmakuEnabled: boolean = true;
+  @Prop danmakuStatusTone: string = DanmakuStatusTone.NONE;
+  @Prop danmakuShortLabel: string = '';
+  @Prop canCast: boolean = false;
+  @Prop isCasting: boolean = false;
+  @Prop related: MovieBasicInfo[] = [];
+  @Prop relateLoading: boolean = false;
+  @Prop relatedTitle: string = '相关推荐';
   onViewSource?: (id: string) => void;
   onSelectEpisode?: (sourceId: string, index: number) => void;
-  @State private groupSourceIds: string[] = [];
-  @State private groupIndexes: number[] = [];
-  @State private headerHeight: number = 64;
-  @State private ready: boolean = false;
+  onToggleDanmaku?: () => void;
+  onCast?: () => void;
+  onOpenRelated?: (film: MovieBasicInfo) => void;
+  onViewAllRelated?: () => void;
+
+  @State private isReversed: boolean = false;
   @StorageLink('WIDTH_BP') private widthBp: string = 'sm';
-  private listScroller: Scroller = new Scroller();
-  private groupScroller: Scroller = new Scroller();
   private sourceScroller: Scroller = new Scroller();
+  private episodeScroller: Scroller = new Scroller();
+  private episodeDialog: CustomDialogController | null = null;
 
   aboutToAppear(): void {
-    this.syncGroupFromPlayingEpisode();
-    this.checkReadyAndScroll();
     this.syncSourceBar(false);
+    this.syncEpisodeBar(false);
+  }
+
+  aboutToDisappear(): void {
+    this.closeEpisodeDialog();
+  }
+
+  private closeEpisodeDialog(): void {
+    if (this.episodeDialog) {
+      this.episodeDialog.close();
+      this.episodeDialog = null;
+    }
+  }
+
+  private onFilmIdChange(): void {
+    this.isReversed = false;
+    this.closeEpisodeDialog();
+  }
+
+  private effectiveViewingSourceId(): string {
+    const id = this.viewingSourceId || this.playingSourceId;
+    return PlayEpisodeHelper.findSource(this.sources, id)?.id || '';
   }
 
   private onSourcesChange(): void {
-    this.syncGroupFromPlayingEpisode();
-    this.checkReadyAndScroll();
-    this.syncSourceBar(false);
+    if (!this.viewingSourceId && this.playingSourceId) {
+      this.viewingSourceId = this.playingSourceId;
+    }
+    Promise.resolve().then(() => {
+      this.syncSourceBar(false);
+      this.syncEpisodeBar(false);
+    });
   }
+
   private onViewSourceChange(): void {
-    this.clampGroup(this.viewingSourceId);
-    this.syncSourceBar(true);
-    this.syncGroupBar(true);
+    Promise.resolve().then(() => {
+      this.syncSourceBar(true);
+      this.syncEpisodeBar(true);
+    });
   }
 
   private onPlayIndexChange(): void {
     if (this.viewingSourceId === this.playingSourceId) {
-      this.setGroup(this.viewingSourceId, Math.floor(this.episodeIndex / GROUP_SIZE), false);
       Promise.resolve().then(() => {
-        this.scrollToFocusedEpisode(true);
+        this.syncEpisodeBar(true);
       });
     }
   }
 
-  private onSplitChange(): void {
-    Promise.resolve().then(() => {
-      this.scrollToFocusedEpisode(false);
-    });
+  private episodeList(): MovieUrlInfo[] {
+    return PlayEpisodeHelper.episodeListOf(this.sources, this.effectiveViewingSourceId());
   }
 
-  private checkReadyAndScroll(): void {
-    const isTop = (this.groupOf(this.viewingSourceId) === 0 && Math.floor((this.episodeIndex % GROUP_SIZE) / this.epCols()) === 0) ||
-      !this.needsGrouping();
-    if (isTop) {
-      this.ready = true;
-      this.scrollToFocusedEpisode(false);
-    } else {
-      this.ready = false;
-      this.scrollToFocusedEpisode(false);
-      Promise.resolve().then(() => {
-        this.ready = true;
-      });
+  /**
+   * 横向速选条仅渲染当前所在 100 集窗口，避免超大剧集一次性创建过多节点
+   */
+  private stripEpisodes(): EpisodeEntry[] {
+    const list = this.episodeList();
+    const total = list.length;
+    if (total === 0) {
+      return [];
     }
-  }
-
-  private syncGroupFromPlayingEpisode(): void {
-    if (!this.viewingSourceId && this.playingSourceId) {
-      this.viewingSourceId = this.playingSourceId;
+    let start = 0;
+    if (total > PlayEpisodeHelper.GROUP_SIZE && this.effectiveViewingSourceId() === this.playingSourceId) {
+      const pos = PlayEpisodeHelper.displayPositionOf(this.episodeIndex, total, this.isReversed);
+      start = Math.floor(pos / PlayEpisodeHelper.GROUP_SIZE) * PlayEpisodeHelper.GROUP_SIZE;
     }
-    if (this.viewingSourceId === this.playingSourceId) {
-      const targetGroup = Math.floor(this.episodeIndex / GROUP_SIZE);
-      this.setGroup(this.viewingSourceId, targetGroup, false);
-    } else {
-      this.clampGroup(this.viewingSourceId);
+    const end = Math.min(total, start + PlayEpisodeHelper.GROUP_SIZE);
+    const result: EpisodeEntry[] = [];
+    for (let pos = start; pos < end; pos++) {
+      const origIndex = this.isReversed ? (total - 1 - pos) : pos;
+      result.push({ info: list[origIndex], origIndex: origIndex });
     }
-  }
-
-  private syncGroupBar(smooth: boolean): void {
-    if (this.needsGrouping()) {
-      try {
-        const g = this.groupOf(this.viewingSourceId);
-        this.groupScroller.scrollToIndex(g, smooth, ScrollAlign.CENTER);
-      } catch (_e) {}
-    }
+    return result;
   }
 
   private syncSourceBar(smooth: boolean): void {
     if (this.sources.length <= 1) {
       return;
     }
+    const activeId = this.effectiveViewingSourceId();
     for (let i = 0; i < this.sources.length; i++) {
-      if (this.sources[i].id === this.viewingSourceId) {
+      if (this.sources[i].id === activeId) {
         try {
           this.sourceScroller.scrollToIndex(i, smooth, ScrollAlign.CENTER);
-        } catch (_err) {}
+        } catch (_e) {}
         break;
       }
     }
   }
 
-  private scrollToFocusedEpisode(smooth: boolean = false): void {
-    const list = this.episodeList();
-    if (list.length === 0) {
+  private syncEpisodeBar(smooth: boolean): void {
+    const strip = this.stripEpisodes();
+    if (strip.length === 0) {
       return;
     }
-    const g = this.groupOf(this.viewingSourceId);
-    const start = g * GROUP_SIZE;
-    const end = start + GROUP_SIZE;
-    const inGroup = this.viewingSourceId === this.playingSourceId &&
-      this.episodeIndex >= start &&
-      this.episodeIndex < end &&
-      this.episodeIndex < list.length;
-
-    // 1. 同步横向滚动分组栏与播放源栏，使选中的胶囊进入视野首位
-    this.syncGroupBar(smooth);
-    this.syncSourceBar(smooth);
-
-    // 2. 纵向列表定位：基于 headerHeight 与行高精确推移，绝不被吸顶栏遮挡
-    try {
-      if (inGroup) {
-        const localIndex = this.episodeIndex - start;
-        const targetRow = Math.floor(localIndex / this.epCols());
-        const maxRow = Math.max(0, Math.ceil(this.visibleEpisodes().length / this.epCols()) - 1);
-        const safeRow = Math.min(targetRow, maxRow);
-
-        // 第一组首行或无分组前1-2行剧集：保持自然置顶（标题+吸顶栏+首行完整可见，绝不遮挡）
-        // 横屏分栏（this.isSplit）下纵向可视高度紧凑(~300vp)，保持精确位移避免大标题占据空间
-        if (!this.isSplit && ((g === 0 && safeRow === 0) || (safeRow <= 1 && !this.needsGrouping()))) {
-          this.listScroller.scrollToIndex(0, smooth, ScrollAlign.START);
-          return;
-        }
-
-        const rowH = 54;
-        const targetOffset = Math.max(0, this.headerHeight + safeRow * rowH);
-        this.listScroller.scrollTo({
-          xOffset: 0,
-          yOffset: targetOffset,
-          animation: smooth ? { duration: 250, curve: Curve.EaseInOut } : undefined
-        });
-      } else {
-        // 目标分组不含当前剧集时，吸顶对齐到 ListItemGroup 顶部（header groupBar 吸顶，首行展示该组第1行）
-        this.listScroller.scrollTo({
-          xOffset: 0,
-          yOffset: this.headerHeight,
-          animation: smooth ? { duration: 200, curve: Curve.EaseInOut } : undefined
-        });
-      }
-    } catch (_err) {
-      try { this.listScroller.scrollToIndex(0, smooth, ScrollAlign.START); } catch (_e) {}
-    }
-  }
-
-  private findSource(id: string): PlaySource | null {
-    for (let i = 0; i < this.sources.length; i++) {
-      if (this.sources[i].id === id) {
-        return this.sources[i];
-      }
-    }
-    return this.sources.length > 0 ? this.sources[0] : null;
-  }
-
-  private episodeList(): MovieUrlInfo[] {
-    const source = this.findSource(this.viewingSourceId);
-    return source ? source.linkList : [];
-  }
-
-  private groupOf(sourceId: string): number {
-    const index = this.groupSourceIds.indexOf(sourceId);
-    return index >= 0 ? this.groupIndexes[index] : 0;
-  }
-
-  private setGroup(sourceId: string, groupIndex: number, scrollReset: boolean = true): void {
-    if (!sourceId) {
+    if (this.effectiveViewingSourceId() !== this.playingSourceId) {
+      try {
+        this.episodeScroller.scrollToIndex(0, smooth, ScrollAlign.START);
+      } catch (_e) {}
       return;
     }
-    const count = this.groupCount();
-    const safe = count <= 0 ? 0 : Math.min(Math.max(groupIndex, 0), count - 1);
-    const oldGroup = this.groupOf(sourceId);
-    if (oldGroup === safe && this.groupSourceIds.indexOf(sourceId) >= 0) {
-      if (scrollReset) {
-        Promise.resolve().then(() => {
-          this.scrollToFocusedEpisode(true);
-        });
-      }
-      return;
-    }
-    const ids = this.groupSourceIds.slice();
-    const values = this.groupIndexes.slice();
-    const index = ids.indexOf(sourceId);
-    if (index >= 0) {
-      values[index] = safe;
-    } else {
-      ids.push(sourceId);
-      values.push(safe);
-    }
-    this.groupSourceIds = ids;
-    this.groupIndexes = values;
-    if (scrollReset) {
-      Promise.resolve().then(() => {
-        this.scrollToFocusedEpisode(true);
-      });
-    }
-  }
-
-  private groupCount(): number {
-    const total = this.episodeList().length;
-    if (total <= 0) {
-      return 0;
-    }
-    return Math.ceil(total / GROUP_SIZE);
-  }
-
-  private needsGrouping(): boolean {
-    return this.episodeList().length > GROUP_SIZE;
-  }
-
-  private clampGroup(sourceId: string): void {
-    this.setGroup(sourceId, this.groupOf(sourceId), false);
-  }
-
-  private groupStart(): number {
-    return this.groupOf(this.viewingSourceId) * GROUP_SIZE;
-  }
-
-  private visibleEpisodes(): MovieUrlInfo[] {
-    const list = this.episodeList();
-    if (!this.needsGrouping()) {
-      return list;
-    }
-    const start = this.groupStart();
-    return list.slice(start, start + GROUP_SIZE);
-  }
-
-  private groupLabel(index: number): string {
-    const total = this.episodeList().length;
-    const start = index * GROUP_SIZE + 1;
-    const end = Math.min((index + 1) * GROUP_SIZE, total);
-    return `${start}-${end}`;
-  }
-
-  private groupIndexesOf(): number[] {
-    return Array.from({ length: this.groupCount() }, (_v: Object, i: number) => i);
-  }
-
-  private usesWideTiles(): boolean {
-    const list = this.visibleEpisodes();
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].episode.length > EP_NAME_WIDE_LEN) {
-        return true;
+    for (let i = 0; i < strip.length; i++) {
+      if (strip[i].origIndex === this.episodeIndex) {
+        try {
+          this.episodeScroller.scrollToIndex(i, smooth, ScrollAlign.CENTER);
+        } catch (_e) {}
+        break;
       }
     }
-    return false;
   }
 
-  private epCols(): number {
-    if (this.isSplit) {
-      return this.usesWideTiles() ? EP_COLS_WIDE : EP_COLS_COMPACT;
-    }
-    if (this.widthBp === 'lg' || this.widthBp === 'xl') {
-      return this.usesWideTiles() ? 3 : 5;
-    }
-    if (this.widthBp === 'md') {
-      return this.usesWideTiles() ? 3 : 4;
-    }
-    return this.usesWideTiles() ? EP_COLS_WIDE : EP_COLS_COMPACT;
-  }
-
-  private epMaxLines(): number {
-    return this.usesWideTiles() ? 2 : 1;
-  }
-
-  private colIds(): number[] {
-    return Array.from({ length: this.epCols() }, (_v: Object, i: number) => i);
-  }
-
-  private epRowIds(): number[] {
-    const total = Math.ceil(this.visibleEpisodes().length / this.epCols());
-    return Array.from({ length: total }, (_v: Object, i: number) => i);
-  }
-
-  private showEpisodeTitle(name: string): void {
-    const text = name.trim();
-    if (!text) {
-      return;
-    }
-    this.getUIContext().showAlertDialog({
-      title: '剧集名称',
-      message: text,
-      autoCancel: true,
-      confirm: { value: '知道了', action: () => {} }
-    });
-  }
-
-  private isEpisodeOn(index: number): boolean {
-    return this.viewingSourceId === this.playingSourceId && this.episodeIndex === index;
-  }
-
-  private hasGroupBar(): boolean {
-    return this.sources.length > 1 || this.needsGrouping();
-  }
-
-  @Builder
-  groupBar() {
-    if (this.hasGroupBar()) {
-      PlayGroupBar({
+  private openEpisodeSheet(): void {
+    this.closeEpisodeDialog();
+    this.episodeDialog = new CustomDialogController({
+      builder: PlayEpisodeSheet({
         sources: this.sources,
-        viewingSourceId: this.viewingSourceId,
-        needsGrouping: this.needsGrouping(),
-        groupIndexes: this.groupIndexesOf(),
-        currentGroup: this.groupOf(this.viewingSourceId),
-        sourceScroller: this.sourceScroller,
-        groupScroller: this.groupScroller,
+        playingSourceId: this.playingSourceId,
+        initViewingSourceId: this.effectiveViewingSourceId(),
+        episodeIndex: this.episodeIndex,
+        initReversed: this.isReversed,
+        isSplit: this.isSplit,
+        remarks: this.descriptor?.remarks || '',
         onViewSource: (id: string) => {
           if (this.onViewSource) {
             this.onViewSource(id);
           }
         },
-        onSelectGroup: (index: number) => {
-          this.setGroup(this.viewingSourceId, index, true);
+        onSelectEpisode: (sourceId: string, index: number) => {
+          if (this.onSelectEpisode) {
+            this.onSelectEpisode(sourceId, index);
+          }
         },
-        groupLabel: (index: number) => this.groupLabel(index)
-      })
-    }
-  }
-
-  @Builder
-  epCell(index: number) {
-    if (index < this.visibleEpisodes().length) {
-      Column() {
-        this.episodeTile(this.visibleEpisodes()[index], this.groupStart() + index)
+        onReversedChange: (rev: boolean) => {
+          this.isReversed = rev;
+          Promise.resolve().then(() => {
+            this.syncEpisodeBar(true);
+          });
+        }
+      }),
+      autoCancel: true,
+      alignment: DialogAlignment.Bottom,
+      customStyle: true,
+      backgroundColor: Color.Transparent,
+      maskColor: 'rgba(0, 0, 0, 0.45)',
+      cancel: () => {
+        this.episodeDialog = null;
       }
-      .layoutWeight(1)
-      .constraintSize({ minWidth: 0 })
-    } else {
-      Column().layoutWeight(1).constraintSize({ minWidth: 0 })
-    }
+    });
+    this.episodeDialog.open();
+  }
+
+  private isEpisodeOn(origIndex: number): boolean {
+    return this.effectiveViewingSourceId() === this.playingSourceId && this.episodeIndex === origIndex;
   }
 
   @Builder
-  epRow(row: number) {
-    Row({ space: AppTheme.SPACE_SM }) {
-      ForEach(this.colIds(), (col: number) => {
-        this.epCell(row * this.epCols() + col)
-      }, (col: number) => `ep_col_${this.viewingSourceId}_${row}_${col}`)
-    }
-    .width('100%')
-    .height(54)
-    .padding({ left: 12, right: 12, top: 4, bottom: 6 })
-  }
-
-  @Builder
-  groupChip(index: number) {
-    Text(this.groupLabel(index))
-      .fontSize(AppTheme.FONT_BASE)
-      .fontWeight(this.groupOf(this.viewingSourceId) === index ? FontWeight.Bold : FontWeight.Medium)
-      .fontColor(this.groupOf(this.viewingSourceId) === index ? AppTheme.TEXT_PRIMARY : AppTheme.TEXT_SECONDARY)
-      .height(30)
-      .padding({ left: 14, right: 14 })
-      .textAlign(TextAlign.Center)
-      .backgroundColor(this.groupOf(this.viewingSourceId) === index ? AppTheme.ACCENT : AppTheme.BG_CHIP)
-      .borderRadius(AppTheme.RADIUS_PILL)
-      .onClick(() => {
-        this.setGroup(this.viewingSourceId, index, true);
-        this.syncGroupBar(true);
-      })
-  }
-
-  @Builder
-  episodeTile(ep: MovieUrlInfo, index: number) {
+  episodeChip(ep: MovieUrlInfo, origIndex: number) {
     Text(ep.episode)
-      .fontSize(AppTheme.FONT_BASE)
-      .fontWeight(this.isEpisodeOn(index) ? FontWeight.Bold : FontWeight.Medium)
-      .fontColor(this.isEpisodeOn(index) ? AppTheme.TEXT_PRIMARY : AppTheme.TEXT_SECONDARY)
-      .width('100%')
-      .constraintSize({ minHeight: EPISODE_MIN_H })
-      .padding({ left: this.isSplit ? 4 : AppTheme.SPACE_SM, right: this.isSplit ? 4 : AppTheme.SPACE_SM, top: 10, bottom: 10 })
+      .fontSize(12.5)
+      .fontWeight(this.isEpisodeOn(origIndex) ? FontWeight.Bold : FontWeight.Medium)
+      .fontColor(this.isEpisodeOn(origIndex) ? AppTheme.TEXT_PRIMARY : AppTheme.TEXT_SECONDARY)
+      .height(38)
+      .constraintSize({ minWidth: 68, maxWidth: 168 })
+      .padding({ left: 12, right: 12 })
       .textAlign(TextAlign.Center)
-      .maxLines(this.epMaxLines())
+      .maxLines(1)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .backgroundColor(this.isEpisodeOn(index) ? AppTheme.ACCENT_SOFT : AppTheme.BG_CARD)
+      .backgroundColor(this.isEpisodeOn(origIndex) ? AppTheme.ACCENT_SOFT : AppTheme.BG_CARD)
       .borderRadius(AppTheme.RADIUS_MD)
-      .border({ width: this.isEpisodeOn(index) ? 2 : 0, color: AppTheme.ACCENT })
-      .gesture(LongPressGesture({ repeat: false }).onAction(() => { this.showEpisodeTitle(ep.episode); }))
+      .border({ width: this.isEpisodeOn(origIndex) ? 1.5 : 0, color: AppTheme.ACCENT })
+      .gesture(LongPressGesture({ repeat: false }).onAction(() => {
+        PlayEpisodeHelper.showEpisodeTitle(this.getUIContext(), ep.episode);
+      }))
       .onClick(() => {
-        if (this.isEpisodeOn(index) || !this.onSelectEpisode) {
-          this.showEpisodeTitle(ep.episode);
+        if (this.isEpisodeOn(origIndex) || !this.onSelectEpisode) {
+          PlayEpisodeHelper.showEpisodeTitle(this.getUIContext(), ep.episode);
           return;
         }
-        this.onSelectEpisode(this.viewingSourceId, index);
+        this.onSelectEpisode(this.effectiveViewingSourceId(), origIndex);
       })
+  }
+
+  @Builder
+  episodeSection() {
+    Column() {
+      Row() {
+        Text('选集')
+          .fontSize(AppTheme.FONT_MD)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+
+        if (PlayEpisodeHelper.statusLabel(this.descriptor?.remarks || '', this.episodeList().length) !== '') {
+          Text(PlayEpisodeHelper.statusLabel(this.descriptor?.remarks || '', this.episodeList().length))
+            .fontSize(12)
+            .fontColor(AppTheme.TEXT_MUTED)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .margin({ left: 8 })
+            .layoutWeight(1)
+        } else {
+          Blank()
+        }
+
+        if (this.episodeList().length > 0) {
+          Row({ space: 2 }) {
+            Text('全部')
+              .fontSize(12.5)
+              .fontColor(AppTheme.TEXT_SECONDARY)
+            AppIcon({
+              src: $r('sys.symbol.chevron_right'),
+              iconSize: 12,
+              color: AppTheme.TEXT_MUTED
+            })
+          }
+          .alignItems(VerticalAlign.Center)
+          .flexShrink(0)
+          .margin({ left: 8 })
+        }
+      }
+      .width('100%')
+      .constraintSize({ minHeight: 36 })
+      .alignItems(VerticalAlign.Center)
+      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .margin({ bottom: 4 })
+      .onClick(() => {
+        if (this.episodeList().length > 0) {
+          this.openEpisodeSheet();
+        }
+      })
+
+      if (this.stripEpisodes().length === 0) {
+        Text('暂无数据')
+          .fontSize(13)
+          .fontColor(AppTheme.TEXT_MUTED)
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .padding({ top: 12, bottom: 16 })
+      } else {
+        List({ space: 8, scroller: this.episodeScroller }) {
+          ForEach(this.stripEpisodes(), (entry: EpisodeEntry) => {
+            ListItem() {
+              this.episodeChip(entry.info, entry.origIndex)
+            }
+          }, (entry: EpisodeEntry) => `strip_${this.viewingSourceId}_${this.isReversed}_${entry.origIndex}`)
+
+          if (this.episodeList().length > this.stripEpisodes().length) {
+            ListItem() {
+              Text(`共${this.episodeList().length}集 >`)
+                .fontSize(12)
+                .fontColor(AppTheme.TEXT_SECONDARY)
+                .height(38)
+                .padding({ left: 12, right: 12 })
+                .textAlign(TextAlign.Center)
+                .backgroundColor(AppTheme.BG_CHIP)
+                .borderRadius(AppTheme.RADIUS_MD)
+                .onClick(() => {
+                  this.openEpisodeSheet();
+                })
+            }
+          }
+        }
+        .listDirection(Axis.Horizontal)
+        .alignListItem(ListItemAlign.Center)
+        .scrollBar(BarState.Off)
+        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+        .width('100%')
+        .height(38)
+        .contentStartOffset(12)
+        .contentEndOffset(12)
+        .onAppear(() => {
+          this.syncEpisodeBar(false);
+        })
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  private relatedCols(): number {
+    return this.isSplit ? 3 : Breakpoint.gridCols(this.widthBp);
+  }
+
+  private relatedRowIds(cols: number): number[] {
+    return Array.from({ length: Math.ceil(this.related.length / cols) }, (_v: Object, i: number) => i);
+  }
+
+  private relatedColIds(cols: number): number[] {
+    return Array.from({ length: cols }, (_v: Object, i: number) => i);
+  }
+
+  @Builder
+  relatedCell(idx: number) {
+    if (idx < this.related.length) {
+      Column() {
+        FilmCard({
+          film: this.related[idx],
+          onClickCard: (clicked: MovieBasicInfo) => {
+            if (this.onOpenRelated) {
+              this.onOpenRelated(clicked);
+            }
+          }
+        }).width('100%')
+      }.layoutWeight(1)
+    } else {
+      Column().layoutWeight(1)
+    }
+  }
+
+  @Builder
+  relatedSection() {
+    Column() {
+      Row() {
+        Text(this.relatedTitle)
+          .fontSize(AppTheme.FONT_MD)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+          .layoutWeight(1)
+
+        if (this.isSplit && this.onViewAllRelated && this.related.length > 0) {
+          Row({ space: 2 }) {
+            Text('全部')
+              .fontSize(AppTheme.FONT_SM)
+              .fontColor(AppTheme.TEXT_MUTED)
+            AppIcon({
+              src: $r('sys.symbol.chevron_right'),
+              iconSize: 11,
+              color: AppTheme.TEXT_MUTED
+            })
+          }
+          .padding({ left: 8, top: 4, bottom: 4 })
+          .onClick(() => {
+            if (this.onViewAllRelated) {
+              this.onViewAllRelated();
+            }
+          })
+        }
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 14, bottom: 10 })
+
+      if (this.relateLoading && this.related.length === 0) {
+        Row() {
+          LoadingProgress().width(18).height(18).color(AppTheme.ACCENT)
+          Text('加载中...')
+            .fontSize(AppTheme.FONT_SM)
+            .fontColor(AppTheme.TEXT_MUTED)
+            .margin({ left: 8 })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .padding({ top: 12, bottom: 18 })
+      } else {
+        Column({ space: 12 }) {
+          ForEach(this.relatedRowIds(this.relatedCols()), (row: number) => {
+            Row({ space: 8 }) {
+              ForEach(this.relatedColIds(this.relatedCols()), (col: number) => {
+                this.relatedCell(row * this.relatedCols() + col)
+              }, (col: number) => `rel_cell_${this.filmId}_${this.relatedCols()}_${row}_${col}`)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+          }, (row: number) => `rel_row_${this.filmId}_${this.relatedCols()}_${row}`)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, bottom: 16 })
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .margin({ top: 4 })
   }
 
   build() {
-    List({ scroller: this.listScroller }) {
+    List() {
       ListItem() {
         FilmDetailHeader({
           filmId: this.filmId,
@@ -419,43 +434,61 @@ export struct PlayDetailPanel {
           actor: this.actor,
           sourceName: this.sourceName,
           plot: this.plot,
-          descriptor: this.descriptor
+          descriptor: this.descriptor,
+          canDanmaku: this.canDanmaku,
+          danmakuEnabled: this.danmakuEnabled,
+          danmakuStatusTone: this.danmakuStatusTone,
+          danmakuShortLabel: this.danmakuShortLabel,
+          canCast: this.canCast,
+          isCasting: this.isCasting,
+          onToggleDanmaku: this.onToggleDanmaku,
+          onCast: this.onCast
         })
       }
-      .onAreaChange((_oldVal: Area, newVal: Area) => {
-        const h = Number(newVal.height);
-        if (h > 0 && Math.abs(this.headerHeight - h) > 1) this.headerHeight = h;
-      })
 
-      ListItemGroup({ header: this.groupBar }) {
-        if (this.episodeList().length === 0) {
-          ListItem() {
-            Text('暂无数据')
-              .fontSize(13)
-              .fontColor(AppTheme.TEXT_MUTED)
+      if (this.sources.length > 0 || this.episodeList().length > 0) {
+        ListItem() {
+          Column() {
+            Row()
               .width('100%')
-              .textAlign(TextAlign.Center)
-              .padding({ top: 32, bottom: 32 })
-          }
-        } else {
-          ForEach(this.epRowIds(), (row: number) => {
-            ListItem() {
-              this.epRow(row)
+              .height(1)
+              .backgroundColor(AppTheme.BORDER_SOLID)
+
+            if (this.sources.length > 0) {
+              Column() {
+                PlaySourceStrip({
+                  sources: this.sources,
+                  viewingSourceId: this.effectiveViewingSourceId(),
+                  sourceScroller: this.sourceScroller,
+                  onViewSource: (id: string) => {
+                    if (this.onViewSource) {
+                      this.onViewSource(id);
+                    }
+                  }
+                })
+              }
+              .margin({ top: 12, bottom: 8 })
+              .onAppear(() => {
+                this.syncSourceBar(false);
+              })
             }
-          }, (row: number) => `ep_row_${this.viewingSourceId}_${this.groupStart()}_${row}`)
+
+            this.episodeSection()
+          }
+          .width('100%')
+        }
+      }
+
+      if (this.related.length > 0 || this.relateLoading) {
+        ListItem() {
+          this.relatedSection()
         }
       }
     }
-    .sticky(StickyStyle.Header)
     .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.None)
-    .opacity(this.ready ? 1 : 0)
+    .edgeEffect(EdgeEffect.Spring)
     .width('100%')
     .height('100%')
     .backgroundColor(AppTheme.BG)
-    .onAppear(() => {
-      this.scrollToFocusedEpisode(false);
-      this.syncSourceBar(false);
-    })
   }
 }

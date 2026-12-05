@@ -150,54 +150,6 @@ export struct PlayerTextBtn {
 }
 
 @Component
-export struct PlayerChip {
-  private static readonly TAP_DEBOUNCE_MS: number = 120;
-  @Prop label: string = '';
-  @Prop canTap: boolean = true;
-  @Prop highlight: boolean = false;
-  onTap?: () => void;
-  private lastTapAt: number = 0;
-
-  private handleTap(): void {
-    if (!this.canTap) {
-      return;
-    }
-    const now = Date.now();
-    if (now - this.lastTapAt < PlayerChip.TAP_DEBOUNCE_MS) {
-      return;
-    }
-    this.lastTapAt = now;
-    if (this.onTap) {
-      this.onTap();
-    }
-  }
-
-  build() {
-    Row() {
-      Text(this.label)
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.canTap ? (this.highlight ? AppTheme.ACCENT : '#FFFFFF') : 'rgba(255,255,255,0.35)')
-        .lineHeight(14)
-        .hitTestBehavior(HitTestMode.None)
-    }
-    .height(26)
-    .padding({ left: 9, right: 9 })
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
-    .backgroundColor(this.highlight ? 'rgba(0, 180, 216, 0.16)' : 'rgba(255, 255, 255, 0.12)')
-    .borderRadius(13)
-    .borderWidth(0.5)
-    .borderColor(this.highlight ? 'rgba(0, 180, 216, 0.35)' : 'rgba(255, 255, 255, 0.18)')
-    .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
-    .priorityGesture(
-      TapGesture({ count: 1 })
-        .onAction(() => this.handleTap())
-    )
-  }
-}
-
-@Component
 export struct PlayerBackBtn {
   @Prop iconSize: number = 24;
   @Prop boxSize: number = 40;

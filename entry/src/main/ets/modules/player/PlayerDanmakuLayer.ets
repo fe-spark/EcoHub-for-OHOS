@@ -1,9 +1,13 @@
 import { AnimatorResult } from '@kit.ArkUI';
 import { DanmakuLoadResult, FilmApi } from '../../api/FilmApi';
-import { DanmakuComment } from '../../types/FilmModels';
+import { DanmakuComment, DanmakuMeta } from '../../types/FilmModels';
+import { DanmakuSelectionManager } from '../../services/DanmakuSelectionManager';
 import {
   DANMAKU_LOADING_STATUS,
+  DanmakuAnimeRef,
+  DanmakuLoadState,
   DanmakuStatus,
+  buildDanmakuErrorMeta,
   danmakuLoadedStatus,
   danmakuRequestFailedStatus
 } from './DanmakuStatus';
@@ -66,6 +70,7 @@ export struct PlayerDanmakuLayer {
   @Prop @Watch('reload') filmId: string = '';
   @Prop @Watch('reload') episode: number = 1;
   @Prop @Watch('reload') filmTitle: string = '';
+  @Prop @Watch('reload') reloadToken: number = 0;
   @Prop @Watch('onClock') currentTime: number = 0;
   @Prop @Watch('onPlaying') playing: boolean = false;
   @Prop @Watch('onVisibleChange') visible: boolean = true;
@@ -73,8 +78,8 @@ export struct PlayerDanmakuLayer {
   @Prop @Watch('onLayoutChange') isFull: boolean = false;
   @Prop @Watch('onLayoutChange') topInset: number = 0;
   @Prop @Watch('onLayoutChange') bottomInset: number = 0;
-  /** 弹幕加载状态变化（加载中 / 装载完成 / 失败），由控制条显示，不画在视频上 */
-  onStatus?: (status: DanmakuStatus) => void;
+  /** 完整弹幕状态快照变化（包含服务端 meta、候选列表及手动选片标记） */
+  onLoadState?: (state: DanmakuLoadState) => void;
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private context: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
@@ -93,6 +98,9 @@ export struct PlayerDanmakuLayer {
   private currentVideoTime: number = 0;
   private loadKey: string = '';
   private gen: number = 0;
+  private lastFilmId: string = '';
+  private lastMeta: DanmakuMeta | null = null;
+  private lastHadSelection: boolean = false;
 
   private viewWidth: number = 0;
   private viewHeight: number = 0;
@@ -309,18 +317,36 @@ export struct PlayerDanmakuLayer {
   }
 
   private reload(): void {
+    void this.loadDanmakuAsync();
+  }
+
+  private async loadDanmakuAsync(): Promise<void> {
     if (!ServerCompat.getInstance().canDanmaku || !this.filmId || this.filmId.trim().length === 0) {
+      this.gen++;
+      this.loadKey = '';
+      this.lastFilmId = '';
+      this.lastMeta = null;
+      this.lastHadSelection = false;
       this.allComments = [];
       this.activeList = [];
       this.pending = [];
       this.nextIndex = 0;
       this.stopAnimator();
       this.clearCanvas();
+      this.emitLoadState({
+        loading: false,
+        loadingTarget: null,
+        hasManualSelection: false,
+        meta: null,
+        status: null
+      });
       return;
     }
 
+    const reqFilmId = this.filmId;
+    const reqEpisode = this.episode > 0 ? this.episode : 1;
     const title = PlayerDanmakuLayer.cleanTitle(this.filmTitle);
-    const key = `${this.filmId}_${this.episode}_${title}`;
+    const key = `${reqFilmId}_${reqEpisode}_${this.reloadToken}_${title}`;
     if (key === this.loadKey) {
       return;
     }
@@ -332,39 +358,82 @@ export struct PlayerDanmakuLayer {
     this.pending = [];
     this.nextIndex = 0;
 
-    if (!this.filmId && !title) {
+    const sameFilm = this.lastFilmId === reqFilmId;
+    this.lastFilmId = reqFilmId;
+    if (!sameFilm) {
+      this.lastMeta = null;
+      this.lastHadSelection = false;
+    }
+    const prevMeta = this.lastMeta;
+    const selection = await DanmakuSelectionManager.load(reqFilmId);
+    if (token !== this.gen) {
       return;
     }
 
-    this.reportStatus(DANMAKU_LOADING_STATUS);
-    FilmApi.getDanmaku(this.filmId, this.episode > 0 ? this.episode : 1, title)
-      .then((res: DanmakuLoadResult) => {
-        if (token !== this.gen) {
-          return;
-        }
-        const list = res.list;
-        this.reportStatus(danmakuLoadedStatus(list.length, res.meta));
-        if (list.length === 0) {
-          return;
-        }
-        list.sort((a: DanmakuComment, b: DanmakuComment) => a.time - b.time);
-        this.allComments = list;
-        this.handleSeek(this.currentVideoTime);
-        this.syncAnimatorState();
-      })
-      .catch((err: Object) => {
-        if (token !== this.gen) {
-          return;
-        }
-        const msg = err instanceof Error ? err.message : '';
-        console.error(`[DanmakuLayer] 弹幕加载失败: ${msg || JSON.stringify(err)}`);
-        this.reportStatus(danmakuRequestFailedStatus(msg));
+    const loadingTarget: DanmakuAnimeRef | null = selection
+      ? { animeId: selection.animeId, animeTitle: selection.animeTitle }
+      : (!this.lastHadSelection && prevMeta && ((prevMeta.matchedAnimeId || 0) > 0 || (prevMeta.matchedAnime || '') !== ''))
+        ? { animeId: prevMeta.matchedAnimeId || 0, animeTitle: prevMeta.matchedAnime || '' }
+        : null;
+    this.lastHadSelection = selection !== null;
+
+    this.emitLoadState({
+      loading: true,
+      loadingTarget: loadingTarget,
+      hasManualSelection: this.lastHadSelection,
+      meta: prevMeta,
+      status: DANMAKU_LOADING_STATUS
+    });
+
+    try {
+      const res: DanmakuLoadResult = await FilmApi.getDanmaku(
+        reqFilmId,
+        reqEpisode,
+        title,
+        selection ? selection.animeId : 0,
+        selection ? selection.animeTitle : ''
+      );
+      if (token !== this.gen) {
+        return;
+      }
+      const list = res.list;
+      this.lastMeta = res.meta;
+      const status = danmakuLoadedStatus(list.length, res.meta);
+      this.emitLoadState({
+        loading: false,
+        loadingTarget: null,
+        hasManualSelection: this.lastHadSelection,
+        meta: res.meta,
+        status: status
       });
+      if (list.length === 0) {
+        return;
+      }
+      list.sort((a: DanmakuComment, b: DanmakuComment) => a.time - b.time);
+      this.allComments = list;
+      this.handleSeek(this.currentVideoTime);
+      this.syncAnimatorState();
+    } catch (err) {
+      if (token !== this.gen) {
+        return;
+      }
+      const msg = err instanceof Error ? err.message : '';
+      console.error(`[DanmakuLayer] 弹幕加载失败: ${msg || JSON.stringify(err)}`);
+      const errMeta = buildDanmakuErrorMeta(msg, prevMeta, loadingTarget);
+      this.lastMeta = errMeta;
+      this.emitLoadState({
+        loading: false,
+        loadingTarget: null,
+        hasManualSelection: this.lastHadSelection,
+        meta: errMeta,
+        status: danmakuRequestFailedStatus(msg)
+      });
+    }
   }
 
-  private reportStatus(status: DanmakuStatus): void {
-    if (this.onStatus) {
-      this.onStatus(status);
+  private emitLoadState(state: DanmakuLoadState): void {
+    if (this.onLoadState) {
+      this.onLoadState(state);
     }
   }
 

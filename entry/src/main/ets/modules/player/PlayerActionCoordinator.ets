@@ -17,7 +17,6 @@ export interface PlayerActionHost {
   toggleFull: () => void;
   togglePlay: () => void;
   toggleMute: () => void;
-  toggleDanmaku: () => void;
   openSpeedDialog: () => void;
   cycleScaleMode: () => void;
   retry: () => void;
@@ -29,9 +28,8 @@ export interface PlayerActionHost {
   onBack?: () => void;
   onPrev?: () => void;
   onNext?: () => void;
-  onCast: () => void;
-  onStopCast: () => void;
   onPip?: () => void;
+  onDanmakuTap?: () => void;
   isCasting: () => boolean;
   canPlay: () => boolean;
   isPlaying: () => boolean;
@@ -136,7 +134,6 @@ export class PlayerActionCoordinator {
       onNext: () => { if (host.onNext) host.onNext(); },
       onSpeed: () => host.openSpeedDialog(),
       onScale: () => host.cycleScaleMode(),
-      onToggleDanmaku: () => host.toggleDanmaku(),
       onRetry: () => host.retry(),
       onErrorDetail: () => host.showErrorDetail(),
       onSeekBack: () => {
@@ -244,9 +241,8 @@ export class PlayerActionCoordinator {
         host.setDragging(false);
         host.pulseHud();
       },
-      onCast: () => host.onCast(),
-      onStopCast: () => host.onStopCast(),
-      onPip: host.onPip
+      onPip: host.onPip,
+      onDanmakuTap: host.onDanmakuTap
     };
   }
 }

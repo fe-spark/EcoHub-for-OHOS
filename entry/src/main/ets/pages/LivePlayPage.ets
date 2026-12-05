@@ -14,7 +14,6 @@ import { common } from '@kit.AbilityKit';
 import { VideoPlayer } from '../modules/player/VideoPlayer';
 import { PlayerBackBtn } from '../modules/player/PlayerControl';
 import { PlayDetailPanel } from '../components/film/PlayDetailPanel';
-import { FilmDetailHeader } from '../components/film/FilmDetailHeader';
 import { FormatUtil } from '../common/utils/FormatUtil';
 import { LivePlayRelatedView } from '../components/film/LivePlayRelatedView';
 import { LoadingView } from '../components/common/LoadingView';
@@ -58,6 +57,8 @@ struct LivePlayPage {
   @State private playerFull: boolean = false;
   @State private playerActive: boolean = true;
   @State private isFav: boolean = false;
+  @State private castTrigger: number = 0;
+  @State private isCasting: boolean = false;
   @StorageLink('WIDTH_BP') private widthBp: string = 'sm';
   @StorageLink('SETTING_AUTO_PLAY_NEXT') private settingAutoPlayNext: boolean = true;
   private sourceName: string = '采集源';
@@ -391,6 +392,7 @@ struct LivePlayPage {
       pageActive: this.playerActive,
       hasPrev: this.hasPrev(),
       hasNext: this.hasNext(),
+      castTrigger: this.castTrigger,
       topInset: this.hudTopInset(),
       leftInset: this.hudLeftInset(),
       rightInset: this.hudRightInset(),
@@ -398,6 +400,9 @@ struct LivePlayPage {
       onBack: () => {
         if (this.playerFull) this.setPlayerFull(false);
         else try { this.getUIContext().getRouter().back(); } catch (_e) {}
+      },
+      onCastStateChange: (casting: boolean) => {
+        this.isCasting = casting;
       },
       onEnded: () => { if (this.settingAutoPlayNext && this.hasNext()) this.playNext(); },
       onPrev: () => this.playPrev(),
@@ -435,15 +440,24 @@ struct LivePlayPage {
       viewingSourceId: this.viewingSourceId,
       episodeIndex: this.episodeIndex,
       isSplit: this.isLandscape() && !this.playerFull,
+      canDanmaku: false,
+      canCast: this.playUrl.trim().length > 0,
+      isCasting: this.isCasting,
+      related: this.related,
+      relateLoading: this.relateLoading,
+      relatedTitle: '同类推荐',
       onViewSource: (id: string) => { this.viewingSourceId = id; },
-      onSelectEpisode: (sourceId: string, index: number) => { this.selectEpisode(sourceId, index); }
+      onSelectEpisode: (sourceId: string, index: number) => { this.selectEpisode(sourceId, index); },
+      onCast: () => { this.castTrigger += 1; },
+      onOpenRelated: (film: MovieBasicInfo) => { this.openRelated(film); },
+      onViewAllRelated: () => { this.activeTab = 1; }
     })
   }
 
   @Builder
   sideTabs() {
     Row() {
-      this.playTabItem('详情', 0)
+      this.playTabItem('影视', 0)
       this.playTabItem('同类推荐', 1)
     }
     .width('100%')
@@ -476,11 +490,11 @@ struct LivePlayPage {
       Column() {
         this.playVideo()
 
-        // 竖屏非全屏：展示竖屏标准的侧边 Tabs
+        // 竖屏非全屏：直接展示详情面板（隐藏顶部 Tab 栏以释放首屏空间）
         if (this.isPortrait() && !this.playerFull) {
           Column().width('100%').height(8).backgroundColor(AppTheme.BG_ELEVATED)
           Column() {
-            this.sideTabs()
+            this.playDetail()
           }
           .layoutWeight(1)
           .width('100%')

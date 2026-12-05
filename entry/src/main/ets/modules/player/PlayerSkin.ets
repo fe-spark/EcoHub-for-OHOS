@@ -1,10 +1,9 @@
 import { AppTheme } from '../../common/constants/AppTheme';
 import { FormatUtil } from '../../common/utils/FormatUtil';
 import { PlayerTipKind } from './PlayerPan';
-import { PlayerBackBtn, PlayerChip, PlayerIconBtn, PlayerLabelBtn, PlayerTextBtn } from './PlayerControl';
+import { PlayerBackBtn, PlayerIconBtn, PlayerLabelBtn, PlayerTextBtn } from './PlayerControl';
 import { PlayerGestureLayer } from './PlayerGesture';
 import { PlayerErrorPad, PlayerLoadingCard, PlayerTip } from './PlayerTip';
-import { AppToast } from '../../common/utils/AppToast';
 import { DanmakuStatusDot, DanmakuStatusTone } from './DanmakuStatus';
 
 @Component
@@ -25,11 +24,11 @@ export struct PlayerSkin {
   @Prop muted: boolean = false;
   @Prop speedLabel: string = '1.0x';
   @Prop scaleLabel: string = '适应';
-  @Prop danmakuEnabled: boolean = true;
   @Prop canDanmaku: boolean = true;
-  /** 弹幕加载状态：宽控制条在中间显示文字和状态点，窄控制条只在弹幕开关上显示状态点 */
+  /** 弹幕加载状态：宽控制条在中间显示文字和状态点 */
   @Prop danmakuStatusText: string = '';
   @Prop danmakuStatusTone: string = DanmakuStatusTone.NONE;
+  onDanmakuTap?: () => void;
   @State private controlRowWidth: number = 0;
   @Prop hasPrev: boolean = false;
   @Prop hasNext: boolean = false;
@@ -44,7 +43,6 @@ export struct PlayerSkin {
   @Prop ready: boolean = false;
   @Prop stalled: boolean = false;
   @Prop castDeviceName: string = '';
-  @Prop canCast: boolean = false;
   @State barWidth: number = 0;
   onBack?: () => void;
   onPlay?: () => void;
@@ -54,7 +52,6 @@ export struct PlayerSkin {
   onNext?: () => void;
   onSpeed?: () => void;
   onScale?: () => void;
-  onToggleDanmaku?: () => void;
   onRetry?: () => void;
   onErrorDetail?: () => void;
   onSeekBack?: () => void;
@@ -69,8 +66,6 @@ export struct PlayerSkin {
   onPanMove?: (event: GestureEvent) => void;
   onPanEnd?: () => void;
   onPanCancel?: () => void;
-  onCast?: () => void;
-  onStopCast?: () => void;
   onPip?: () => void;
 
   private continuing(): boolean {
@@ -117,14 +112,9 @@ export struct PlayerSkin {
     return this.showHud && this.ready && !this.errorText;
   }
 
-  /** 与网页端一致：控制条宽度不足 560 时收起状态文字，改在弹幕开关上显示状态点 */
+  /** 控制条宽度达到 560 时显示弹幕加载状态文字和状态点 */
   private showDanmakuStatusText(): boolean {
     return this.canDanmaku && this.danmakuStatusText.length > 0 && this.controlRowWidth >= 560;
-  }
-
-  private showDanmakuChipDot(): boolean {
-    return this.canDanmaku && this.danmakuStatusText.length > 0 && !this.showDanmakuStatusText() &&
-      this.danmakuStatusTone !== DanmakuStatusTone.NONE;
   }
 
   private cinemaHud(): boolean {
@@ -150,23 +140,6 @@ export struct PlayerSkin {
 
   private edge(base: number, inset: number): number {
     return Math.max(base, inset);
-  }
-
-  private hasCastAction(): boolean {
-    return !!this.castDeviceName || this.canCast;
-  }
-
-  private handleCast(): void {
-    if (this.isFull || !this.canCast) {
-      return;
-    }
-    if (this.onCast) {
-      this.onCast();
-      return;
-    }
-    try {
-      AppToast.show('投屏不可用');
-    } catch (_e) {}
   }
 
   private progressPercent(): number {
@@ -227,7 +200,6 @@ export struct PlayerSkin {
           .margin({ left: 4, right: 8 })
         Row({ space: 4 }) {
           this.skipBtns()
-          this.castEntry()
           this.pipEntry()
         }
       }
@@ -273,26 +245,6 @@ export struct PlayerSkin {
       boxSize: boxSize,
       onTap: this.onPlay
     })
-  }
-
-  @Builder
-  castEntry() {
-    if (this.castDeviceName) {
-      PlayerIconBtn({
-        src: $r('sys.symbol.power'),
-        iconSize: 20,
-        boxSize: 40,
-        iconColor: AppTheme.DANGER,
-        onTap: this.onStopCast
-      })
-    } else if (this.canCast) {
-      PlayerIconBtn({
-        src: $r('sys.symbol.wireless_projection'),
-        iconSize: 20,
-        boxSize: 40,
-        onTap: () => this.handleCast()
-      })
-    }
   }
 
   @Builder
@@ -348,38 +300,38 @@ export struct PlayerSkin {
               }
               Text(this.danmakuStatusText)
                 .fontSize(12)
-                .fontColor('rgba(255,255,255,0.6)')
+                .fontColor('rgba(255,255,255,0.65)')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .flexShrink(1)
+              if (this.canDanmaku) {
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(12)
+                  .fontColor(['rgba(255,255,255,0.55)'])
+              }
             }
             .layoutWeight(1)
-            .padding({ left: 12, right: 12 })
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .alignItems(VerticalAlign.Center)
-            .hitTestBehavior(HitTestMode.None)
+            .onClick(() => {
+              if (this.canDanmaku && this.onDanmakuTap) {
+                this.onDanmakuTap();
+              }
+            })
           } else {
             Blank()
           }
 
-          // 右侧只留弹幕、设置、全屏，倍速/比例/静音收进设置面板
-          Row({ space: this.compact() ? 6 : 8 }) {
-            if (this.canDanmaku) {
-              Stack({ alignContent: Alignment.TopEnd }) {
-                PlayerChip({
-                  label: '弹幕',
-                  canTap: true,
-                  highlight: this.danmakuEnabled,
-                  onTap: this.onToggleDanmaku
-                })
-                if (this.showDanmakuChipDot()) {
-                  DanmakuStatusDot({ tone: this.danmakuStatusTone })
-                }
-              }
-            }
-            PlayerChip({
-              label: '设置',
+          // 右侧留设置与全屏，弹幕开关由详情区操作栏统一控制
+          Row({ space: this.compact() ? 4 : 6 }) {
+            PlayerIconBtn({
+              src: $r('sys.symbol.gearshape'),
+              iconSize: this.compact() ? 18 : 20,
+              boxSize: this.compact() ? 34 : 36,
               canTap: this.ready,
-              highlight: this.speedLabel !== '1.0x' || this.scaleLabel !== '适应' || this.muted,
+              iconColor: (this.speedLabel !== '1.0x' || this.scaleLabel !== '适应' || this.muted)
+                ? AppTheme.ACCENT
+                : '#FFFFFF',
               onTap: this.onSpeed
             })
             if (!this.castDeviceName) {
@@ -530,14 +482,13 @@ export struct PlayerSkin {
         .hitTestBehavior(HitTestMode.Transparent)
         .zIndex(11)
 
-        if (!this.isFull && (this.showBack || this.hasCastAction() || !!this.onPip)) {
+        if (!this.isFull && (this.showBack || !!this.onPip)) {
           Row() {
             if (this.showBack) {
               PlayerBackBtn({ onTap: this.onBack })
             }
             Blank().hitTestBehavior(HitTestMode.None)
             Row({ space: 4 }) {
-              this.castEntry()
               this.pipEntry()
             }
           }

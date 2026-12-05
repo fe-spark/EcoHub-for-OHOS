@@ -9,7 +9,6 @@ export interface PlayerSkinEvents {
   onNext: () => void;
   onSpeed: () => void;
   onScale: () => void;
-  onToggleDanmaku?: () => void;
   onRetry: () => void;
   onErrorDetail: () => void;
   onSeekBack: () => void;
@@ -24,9 +23,8 @@ export interface PlayerSkinEvents {
   onPanMove: (event: GestureEvent) => void;
   onPanEnd: () => void;
   onPanCancel: () => void;
-  onCast: () => void;
-  onStopCast: () => void;
   onPip?: () => void;
+  onDanmakuTap?: () => void;
 }
 
 @Component
@@ -48,7 +46,6 @@ export struct PlayerSkinView {
   @Prop muted: boolean = false;
   @Prop speedLabel: string = '1.0x';
   @Prop scaleLabel: string = '适应';
-  @Prop danmakuEnabled: boolean = true;
   @Prop canDanmaku: boolean = true;
   @Prop danmakuStatusText: string = '';
   @Prop danmakuStatusTone: string = 'none';
@@ -64,7 +61,6 @@ export struct PlayerSkinView {
   @Prop edgeHud: boolean = false;
   @Prop ready: boolean = false;
   @Prop castDeviceName: string = '';
-  @Prop canCast: boolean = false;
 
   events?: PlayerSkinEvents;
 
@@ -87,7 +83,6 @@ export struct PlayerSkinView {
       muted: this.muted,
       speedLabel: this.speedLabel,
       scaleLabel: this.scaleLabel,
-      danmakuEnabled: this.danmakuEnabled,
       canDanmaku: this.canDanmaku,
       danmakuStatusText: this.danmakuStatusText,
       danmakuStatusTone: this.danmakuStatusTone,
@@ -103,7 +98,6 @@ export struct PlayerSkinView {
       edgeHud: this.edgeHud,
       ready: this.ready,
       castDeviceName: this.castDeviceName,
-      canCast: this.canCast,
       onBack: () => { if (this.events) this.events.onBack(); },
       onPlay: () => { if (this.events) this.events.onPlay(); },
       onFull: () => { if (this.events) this.events.onFull(); },
@@ -112,7 +106,6 @@ export struct PlayerSkinView {
       onNext: () => { if (this.events) this.events.onNext(); },
       onSpeed: () => { if (this.events) this.events.onSpeed(); },
       onScale: () => { if (this.events) this.events.onScale(); },
-      onToggleDanmaku: () => { if (this.events?.onToggleDanmaku) this.events.onToggleDanmaku(); },
       onRetry: () => { if (this.events) this.events.onRetry(); },
       onErrorDetail: () => { if (this.events) this.events.onErrorDetail(); },
       onSeekBack: () => { if (this.events) this.events.onSeekBack(); },
@@ -127,9 +120,8 @@ export struct PlayerSkinView {
       onPanMove: (e: GestureEvent) => { if (this.events) this.events.onPanMove(e); },
       onPanEnd: () => { if (this.events) this.events.onPanEnd(); },
       onPanCancel: () => { if (this.events) this.events.onPanCancel(); },
-      onCast: () => { if (this.events) this.events.onCast(); },
-      onStopCast: () => { if (this.events) this.events.onStopCast(); },
-      onPip: () => { if (this.events?.onPip) this.events.onPip(); }
+      onPip: () => { if (this.events?.onPip) this.events.onPip(); },
+      onDanmakuTap: () => { if (this.events?.onDanmakuTap) this.events.onDanmakuTap(); }
     })
       .width('100%')
       .height('100%')
