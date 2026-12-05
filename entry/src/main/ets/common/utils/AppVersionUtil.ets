@@ -12,7 +12,7 @@ export interface AppUpdateInfo {
 }
 
 export class AppVersionUtil {
-  public static readonly APP_VERSION: string = '1.4.8';
+  public static readonly APP_VERSION: string = '1.4.9';
   private static cachedVersionName: string = '';
 
   /**
