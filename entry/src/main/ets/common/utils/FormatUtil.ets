@@ -24,6 +24,9 @@ export class FormatUtil {
     if (!text) {
       return '';
     }
+    if (/^(?:点击|立即|在线|免费|正片|高清|极速|完整版)?播放$/.test(text)) {
+      return '';
+    }
     if (text.startsWith('更新至') || text.startsWith('全') || text.endsWith('全') || text === '完结') {
       return text;
     }

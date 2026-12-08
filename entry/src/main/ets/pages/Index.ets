@@ -6,7 +6,8 @@ import { FilmApi } from '../api/FilmApi';
 import { BasicConfig } from '../types/FilmModels';
 import { AppTheme } from '../common/constants/AppTheme';
 import { RecommendTab } from './RecommendTab';
-import { DailyUpdatesTab } from './DailyUpdatesTab';
+import { ChartsTab } from './ChartsTab';
+import { LibraryTab } from './LibraryTab';
 import { ProfileTab } from './ProfileTab';
 import { AppIcon } from '../components/common/AppIcon';
 import { NavUtil } from '../common/utils/NavUtil';
@@ -37,7 +38,10 @@ struct Index {
   };
   private hasDismissedNotice: boolean = false;
   private currentNoticeKey: string = '';
-  @State private tabReady: boolean[] = [true, false, false];
+  @State private tabReady: boolean[] = [true, false, false, false];
+  @State private libraryTargetPid: number = 0;
+  @State private libraryTargetCategory: string = '';
+  @State private libraryTargetToken: number = 0;
   @State private showClipBanner: boolean = false;
   private isPageActive: boolean = false;
   private clipBannerTimer: number = -1;
@@ -53,10 +57,17 @@ struct Index {
   private selectTab(index: number): void {
     this.currentTabIndex = index;
     if (!this.tabReady[index]) {
-      const next: boolean[] = [this.tabReady[0], this.tabReady[1], this.tabReady[2]];
+      const next: boolean[] = [this.tabReady[0], this.tabReady[1], this.tabReady[2], this.tabReady[3]];
       next[index] = true;
       this.tabReady = next;
     }
+  }
+
+  private openLibrary(pid: number, category: string = ''): void {
+    this.libraryTargetPid = pid > 0 ? pid : 0;
+    this.libraryTargetCategory = pid > 0 ? category : '';
+    this.libraryTargetToken = this.libraryTargetToken + 1;
+    this.selectTab(2);
   }
 
   private async checkNotice(config: BasicConfig): Promise<void> {
@@ -378,76 +389,53 @@ struct Index {
                 siteName: this.siteName,
                 onOpenSearch: () => {
                   NavUtil.openSearch();
+                },
+                onOpenLibrary: (pid: number, category?: string) => {
+                  this.openLibrary(pid, category || '');
+                },
+                onOpenCharts: () => {
+                  this.selectTab(1);
                 }
               })
                 .visibility(this.currentTabIndex === 0 ? Visibility.Visible : Visibility.None)
             }
             if (this.tabReady[1]) {
-              DailyUpdatesTab()
+              ChartsTab({
+                onOpenSearch: () => {
+                  NavUtil.openSearch();
+                },
+                onOpenLibrary: (pid: number) => {
+                  this.openLibrary(pid);
+                }
+              })
                 .visibility(this.currentTabIndex === 1 ? Visibility.Visible : Visibility.None)
             }
             if (this.tabReady[2]) {
+              LibraryTab({
+                targetPid: this.libraryTargetPid,
+                targetCategory: this.libraryTargetCategory,
+                targetToken: this.libraryTargetToken,
+                onOpenSearch: () => {
+                  NavUtil.openSearch();
+                }
+              })
+                .visibility(this.currentTabIndex === 2 ? Visibility.Visible : Visibility.None)
+            }
+            if (this.tabReady[3]) {
               ProfileTab()
                 .padding({ top: this.topInset, left: this.leftInset, right: this.rightInset })
-                .visibility(this.currentTabIndex === 2 ? Visibility.Visible : Visibility.None)
+                .visibility(this.currentTabIndex === 3 ? Visibility.Visible : Visibility.None)
             }
           }
           .width('100%')
           .layoutWeight(1)
 
-          /*
-          if (this.showClipBanner && this.ready && this.siteOpen) {
-            Row() {
-              Row({ space: 8 }) {
-                AppIcon({ src: $r('sys.symbol.link'), iconSize: 16, color: AppTheme.ACCENT })
-                Text('检测到剪贴板内容')
-                  .fontSize(13)
-                  .fontColor(AppTheme.TEXT_PRIMARY)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .layoutWeight(1)
-
-              PasteButton({
-                icon: PasteIconStyle.LINES,
-                text: PasteDescription.PASTE,
-                buttonType: ButtonType.Capsule
-              })
-                .height(36)
-                .padding({ left: 14, right: 14 })
-                .backgroundColor(AppTheme.ACCENT)
-                .fontColor(Color.White)
-                .iconColor(Color.White)
-                .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
-                  this.handlePasteClick(result);
-                })
-
-              Row() {
-                AppIcon({ src: $r('sys.symbol.xmark'), iconSize: 16, color: AppTheme.TEXT_MUTED })
-              }
-              .padding(8)
-              .margin({ left: 6 })
-              .onClick(() => {
-                this.dismissClipBanner(true);
-              })
-            }
-            .width('92%')
-            .constraintSize({ maxWidth: 480 })
-            .height(48)
-            .padding({ left: 14, right: 8 })
-            .backgroundColor('#252733')
-            .borderRadius(AppTheme.RADIUS_PILL)
-            .shadow({ radius: 10, color: 'rgba(0,0,0,0.3)', offsetY: 2 })
-            .border({ width: 0.5, color: 'rgba(255,255,255,0.12)' })
-            .margin({ top: 4, bottom: 8 })
-          }
-          */
-
           Column() {
             Row() {
               this.tabItem(0, '推荐', $r('sys.symbol.house'), $r('sys.symbol.house_fill'))
-              this.tabItem(1, '更新', $r('sys.symbol.flame'), $r('sys.symbol.flame_fill'))
-              this.tabItem(2, '我的', $r('sys.symbol.person'), $r('sys.symbol.person_fill'), this.hasAppUpdate)
+              this.tabItem(1, '榜单', $r('sys.symbol.flame'), $r('sys.symbol.flame_fill'))
+              this.tabItem(2, '片库', $r('sys.symbol.film'), $r('sys.symbol.play_square_stack_fill'))
+              this.tabItem(3, '我的', $r('sys.symbol.person'), $r('sys.symbol.person_fill'), this.hasAppUpdate)
             }
             .width('100%')
             .height(AppTheme.TAB_HEIGHT)

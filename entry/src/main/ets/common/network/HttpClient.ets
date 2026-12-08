@@ -52,7 +52,17 @@ interface ThrownLike {
 
 export class HttpClient {
   private static instance: HttpClient;
+  public static onMaintenance: ((hint: string) => void) | null = null;
   private userAgent: string = '';
+
+  public static isServiceMaintenanceError(error: Object): boolean {
+    if (error instanceof HttpStatusError) {
+      return error.statusCode === 503;
+    }
+    const msg = (error instanceof Error) ? error.message : `${error}`;
+    const lower = msg.toLowerCase();
+    return lower.indexOf('503') >= 0 || lower.indexOf('service unavailable') >= 0;
+  }
 
   private constructor() {
   }
@@ -157,6 +167,7 @@ export class HttpClient {
         }
       } catch (_e) {}
       this.checkPrivateIntercept(response.responseCode, rawBody, errMsg);
+      this.checkMaintenanceIntercept(response.responseCode, errMsg);
       throw new HttpStatusError(response.responseCode, errMsg);
     } catch (err) {
       httpRequest.destroy();
@@ -303,16 +314,17 @@ export class HttpClient {
         }
         throw new Error(res.msg || '软件源响应异常');
       } catch (appErr) {
+        if (HttpClient.isServiceMaintenanceError(appErr as Object)) {
+          return { ok: false, message: '站点系统维护中，请稍后再试' };
+        }
         const msg = (appErr instanceof Error) ? appErr.message : '';
         const lower = msg.toLowerCase();
 
-        // 优先拦截 502/503/504 与拒绝连接等服务错误，防止误判为私有化
+        // 优先拦截 502/504 与拒绝连接等服务错误，防止误判为私有化
         if (lower.indexOf('502') >= 0 ||
-            lower.indexOf('503') >= 0 ||
             lower.indexOf('504') >= 0 ||
             lower.indexOf('bad gateway') >= 0 ||
             lower.indexOf('gateway timeout') >= 0 ||
-            lower.indexOf('service unavailable') >= 0 ||
             lower.indexOf('connection refused') >= 0 ||
             lower.indexOf('connection reset') >= 0) {
           return { ok: false, message: this.formatConnectionError(appErr as Object) };
@@ -323,8 +335,8 @@ export class HttpClient {
           return { ok: false, isPrivate: true, message: msg };
         }
 
-        // 过渡兼容逻辑：若 404 说明为早期未支持 /api/provide/app 的旧版服务端，尝试兜底探测 /api/health。
-        // 注意：服务端 /api/health 未来大版本将废弃移除，届时将仅支持 /api/provide/app 探测。
+        // TODO(清理v2兼容): 若 /api/provide/app 返回 404（早期 v2.x 服务端），兜底探测 /api/health 并降级为 v2。
+        // 停止支持 v2.x 时移除此 404 降级分支；服务端 /api/health 现已作为就绪/维护健康检查公开端点长期保留。
         if (msg.indexOf('404') >= 0) {
           const healthRes = await this.send(`${origin}/api/health${query}`, 5000, key);
           if (healthRes.code === 0) {
@@ -339,6 +351,9 @@ export class HttpClient {
       }
       return { ok: true };
     } catch (err) {
+      if (HttpClient.isServiceMaintenanceError(err as Object)) {
+        return { ok: false, message: '站点系统维护中，请稍后再试' };
+      }
       return { ok: false, message: this.formatConnectionError(err as Object) };
     } finally {
       SourceGuard.endSkip();
@@ -371,6 +386,17 @@ export class HttpClient {
         return false;
       }
       return true;
+    }
+  }
+
+  private checkMaintenanceIntercept(statusCode: number, errMsg: string): void {
+    if (statusCode !== 503 || SourceGuard.isSkipping()) {
+      return;
+    }
+    const trimmed = errMsg ? errMsg.trim() : '';
+    const hint = (trimmed && trimmed !== 'HTTP 503') ? trimmed : '';
+    if (HttpClient.onMaintenance) {
+      HttpClient.onMaintenance(hint);
     }
   }
 
@@ -428,6 +454,7 @@ export class HttpClient {
       } catch (_e) {}
       if (interceptOnAuthFail) {
         this.checkPrivateIntercept(response.responseCode, rawBody, errMsg);
+        this.checkMaintenanceIntercept(response.responseCode, errMsg);
       }
       throw new HttpStatusError(response.responseCode, errMsg);
     } catch (err) {

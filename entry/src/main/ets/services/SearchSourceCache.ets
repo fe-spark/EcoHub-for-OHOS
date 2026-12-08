@@ -150,6 +150,7 @@ export async function fanoutSearch(
       return false;
     }
     session.put('', agg.list, agg.page, '');
+    // TODO(清理v2兼容): 仅 v2.x 旧服务端支持 CMS 直搜多源，停止支持 v2 后移除此兼容分支
     const rawSources = ServerCompat.getInstance().canCmsDirectSearch ? (agg.sources || []) : [];
     onAggregate(agg, tabsFromAggregate(rawSources, agg, session.cache));
     const ids: string[] = [];

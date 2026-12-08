@@ -88,14 +88,16 @@ export class ApiParser {
       actor: ApiParser.str(record, 'actor'),
       director: ApiParser.str(record, 'director'),
       blurb: ApiParser.str(record, 'blurb'),
-      remarks: ApiParser.str(record, 'remarks') || ApiParser.str(record, 'remark'),
+      remarks: FormatUtil.remarks(ApiParser.str(record, 'remarks') || ApiParser.str(record, 'remark')),
       area: ApiParser.str(record, 'area'),
       year: FormatUtil.year(ApiParser.str(record, 'year')),
       language: ApiParser.str(record, 'language'),
       classTag: ApiParser.str(record, 'classTag'),
       mid: ApiParser.str(record, 'mid'),
       sourceId: ApiParser.str(record, 'sourceId'),
-      sourceMid: ApiParser.num(record, 'sourceMid')
+      sourceMid: ApiParser.num(record, 'sourceMid'),
+      doubanScore: ApiParser.str(record, 'doubanScore'),
+      rank: ApiParser.num(record, 'rank')
     };
     return item;
   }
@@ -145,7 +147,7 @@ export class ApiParser {
       poster: ApiParser.str(record, 'poster'),
       picture: ApiParser.str(record, 'picture'),
       pictureSlide: ApiParser.str(record, 'pictureSlide'),
-      remark: ApiParser.str(record, 'remark') || ApiParser.str(record, 'remarks'),
+      remark: FormatUtil.remarks(ApiParser.str(record, 'remark') || ApiParser.str(record, 'remarks')),
       blurb: ApiParser.str(record, 'blurb'),
       area: ApiParser.str(record, 'area')
     };
@@ -180,6 +182,8 @@ export class ApiParser {
         id: ApiParser.str(sectionRecord, 'id'),
         kind: kind,
         title: title,
+        autoSync: ApiParser.bool(sectionRecord, 'autoSync', false),
+        syncChartKey: ApiParser.str(sectionRecord, 'syncChartKey'),
         nav: effectiveNav,
         movies: ApiParser.parseMovies(ApiParser.list(sectionRecord, 'items')),
         hot: ApiParser.parseMovies(ApiParser.list(sectionRecord, 'hot'))
@@ -196,6 +200,8 @@ export class ApiParser {
           id: `cat_${nav.id}`,
           kind: 'category',
           title: nav.name,
+          autoSync: false,
+          syncChartKey: '',
           nav: nav,
           movies: ApiParser.parseMovies(ApiParser.list(sectionRecord, 'movies')),
           hot: ApiParser.parseMovies(ApiParser.list(sectionRecord, 'hot'))
@@ -355,7 +361,7 @@ export class ApiParser {
       director: ApiParser.str(descriptorObj, 'director') || ApiParser.str(detailObj, 'director'),
       writer: ApiParser.str(descriptorObj, 'writer') || ApiParser.str(detailObj, 'writer'),
       blurb: ApiParser.str(descriptorObj, 'blurb') || ApiParser.str(detailObj, 'blurb'),
-      remarks: ApiParser.str(descriptorObj, 'remarks') || ApiParser.str(detailObj, 'remarks') || ApiParser.str(descriptorObj, 'remark') || ApiParser.str(detailObj, 'remark'),
+      remarks: FormatUtil.remarks(ApiParser.str(descriptorObj, 'remarks') || ApiParser.str(detailObj, 'remarks') || ApiParser.str(descriptorObj, 'remark') || ApiParser.str(detailObj, 'remark')),
       releaseDate: ApiParser.str(descriptorObj, 'releaseDate') || ApiParser.str(detailObj, 'releaseDate'),
       area: ApiParser.str(descriptorObj, 'area') || ApiParser.str(detailObj, 'area'),
       language: ApiParser.str(descriptorObj, 'language') || ApiParser.str(detailObj, 'language'),

@@ -3,6 +3,7 @@ import { HttpClient } from '../common/network/HttpClient';
 import { DailyUpdateCategory, MovieBasicInfo, PageInfo } from '../types/FilmModels';
 import { AppTheme } from '../common/constants/AppTheme';
 import { AppIcon } from '../components/common/AppIcon';
+import { BackIcon } from '../components/common/BackIcon';
 import { LoadingView } from '../components/common/LoadingView';
 import { EmptyState } from '../components/common/EmptyState';
 import { SourceGuard } from '../services/SourceGuard';
@@ -15,6 +16,7 @@ const PAGE_SIZE = 21;
 
 @Component
 export struct DailyUpdatesTab {
+  @Prop showBack: boolean = false;
   @State private categories: DailyUpdateCategory[] = [];
   @State private currentIndex: number = 0;
   @State private loading: boolean = true;
@@ -174,6 +176,20 @@ export struct DailyUpdatesTab {
     Column() {
       Row() {
         Row() {
+          if (this.showBack) {
+            Row() {
+              BackIcon({ color: AppTheme.TEXT_PRIMARY, iconSize: 22 })
+            }
+            .width(32)
+            .height(32)
+            .justifyContent(FlexAlign.Center)
+            .margin({ right: 4 })
+            .onClick(() => {
+              try {
+                this.getUIContext().getRouter().back();
+              } catch (_e) {}
+            })
+          }
           AppIcon({ src: $r('sys.symbol.flame_fill'), iconSize: 20, color: AppTheme.ACCENT })
           Text('每日更新')
             .fontSize(20)

@@ -15,7 +15,8 @@ import {
   DanmakuComment,
   DanmakuMeta,
   SearchResult,
-  SearchSourceTab
+  SearchSourceTab,
+  TipChannel
 } from '../types/FilmModels';
 
 export interface DanmakuLoadResult {
@@ -75,6 +76,38 @@ export class FilmApi {
     return [];
   }
 
+  private static emitConfig(config: BasicConfig): void {
+    for (let i = 0; i < FilmApi.configListeners.length; i++) {
+      try {
+        FilmApi.configListeners[i](config);
+      } catch (_e) {
+      }
+    }
+  }
+
+  static notifyMaintenance(hint: string = ''): BasicConfig {
+    const prev = FilmApi.siteConfig;
+    FilmApi.siteConfig = null;
+    const trimmedHint = hint ? hint.trim() : '';
+    const resolvedHint = trimmedHint || (prev && prev.hint ? prev.hint : '站点正在维护中，请稍后再试');
+    const config: BasicConfig = {
+      siteName: prev && prev.siteName ? prev.siteName : 'EcoHub',
+      siteUrl: prev ? prev.siteUrl : '',
+      logo: prev ? prev.logo : '',
+      keyword: prev ? prev.keyword : '',
+      describe: prev ? prev.describe : '',
+      state: false,
+      hint: resolvedHint,
+      privateAccess: prev ? prev.privateAccess : false,
+      tipEnabled: prev ? prev.tipEnabled : false,
+      tipTitle: prev ? prev.tipTitle : '赞赏支持',
+      tipMessage: prev ? prev.tipMessage : '',
+      tipChannels: prev ? prev.tipChannels : ([] as TipChannel[])
+    };
+    FilmApi.emitConfig(config);
+    return config;
+  }
+
   static async getSiteConfig(force: boolean = false, timeout: number = 15000): Promise<BasicConfig> {
     if (!force && FilmApi.siteConfig) {
       return FilmApi.siteConfig;
@@ -83,19 +116,26 @@ export class FilmApi {
       return FilmApi.configPromise;
     }
     const execute = async (): Promise<BasicConfig> => {
-      const res = await HttpClient.getInstance().get('/config/basic', undefined, timeout);
-      if (res.code !== 0 || !res.data) {
-        throw new Error(res.msg || '站点配置获取失败');
-      }
-      const config = ApiParser.parseBasicConfig(res.data as Object);
-      FilmApi.siteConfig = config;
-      for (let i = 0; i < FilmApi.configListeners.length; i++) {
-        try {
-          FilmApi.configListeners[i](config);
-        } catch (_e) {
+      try {
+        const res = await HttpClient.getInstance().get('/config/basic', undefined, timeout);
+        if (res.code !== 0 || !res.data) {
+          throw new Error(res.msg || '站点配置获取失败');
         }
+        const config = ApiParser.parseBasicConfig(res.data as Object);
+        FilmApi.siteConfig = config;
+        FilmApi.emitConfig(config);
+        return config;
+      } catch (err) {
+        if (HttpClient.isServiceMaintenanceError(err as Object)) {
+          const rawMsg = (err instanceof Error) ? err.message.trim() : '';
+          const cleaned = rawMsg === 'HTTP 503' ? '' : rawMsg;
+          return FilmApi.notifyMaintenance(cleaned);
+        }
+        if (err instanceof Error) {
+          throw err;
+        }
+        throw new Error(`${err}`);
       }
-      return config;
     };
     const reqPromise = execute();
     FilmApi.configPromise = reqPromise;
@@ -157,6 +197,7 @@ export class FilmApi {
   }
 
   static async getPlayInfo(id: string, playFrom: string = '', episode: number = 0, sid: string = ''): Promise<PlayInfo> {
+    // TODO(清理v2兼容): v2 旧版现场直连参数适配，停止支持 v2.x 后移除
     if (ServerCompat.getInstance().isV2 && (!id || id === '0') && sid) {
       return FilmApi.getLivePlayInfo(playFrom, sid, episode);
     }
@@ -174,6 +215,7 @@ export class FilmApi {
     return ApiParser.parsePlay(res.data as Object);
   }
 
+  // TODO(清理v2兼容): v2.x 旧版现场播放与相关推荐接口，停止支持 v2.x 后连同 LivePlayPage 一并移除
   static async getLivePlayInfo(source: string, sid: string, episode: number = 0): Promise<PlayInfo> {
     const params = new QueryParams()
       .set('source', source)

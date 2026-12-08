@@ -4,6 +4,7 @@
     "pages/ServerConfigPage",
     "pages/Index",
     "pages/SearchPage",
+    "pages/DailyUpdatesPage",
     "pages/FilterPage",
     "pages/PlayPage",
     "pages/LivePlayPage",
