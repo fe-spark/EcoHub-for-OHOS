@@ -22,6 +22,7 @@ export struct LibraryTab {
   @Prop targetPid: number = 0;
   @Prop targetCategory: string = '';
   @Prop @Watch('onTargetChange') targetToken: number = 0;
+  @Prop isActive: boolean = true;
 
   @State private tabs: LibraryTabChip[] = [];
   @State private selectedPid: number = 0;
@@ -329,6 +330,7 @@ export struct LibraryTab {
           initialCategory: this.selectedCategory,
           queryToken: this.queryToken,
           reloadToken: this.reloadToken,
+          isActive: this.isActive,
           topHeaderHeight: 0,
           embedded: true,
           onReset: () => {

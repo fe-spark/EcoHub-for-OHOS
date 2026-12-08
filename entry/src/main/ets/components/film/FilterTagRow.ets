@@ -1,4 +1,6 @@
 import { AppTheme } from '../../common/constants/AppTheme';
+import { FilterQueryHelper } from '../../common/utils/FilterQueryHelper';
+import { FilterResult } from '../../types/FilmModels';
 
 @Component
 export struct FilterTagRow {
@@ -94,5 +96,33 @@ export struct FilterTagRow {
       .alignItems(VerticalAlign.Center)
       .padding({ left: AppTheme.SPACE_LG + this.leftInset })
     }
+  }
+}
+
+@Component
+export struct FilterBarPanel {
+  @Prop pid: string = '';
+  @Prop filterResult: FilterResult | null = null;
+  @Prop selectedKeys: string[] = [];
+  @Prop selectedValues: string[] = [];
+  onPick: (key: string, value: string) => void = () => {};
+
+  build() {
+    Column() {
+      ForEach(FilterQueryHelper.filterKeys(this.filterResult), (key: string) => {
+        FilterTagRow({
+          filterKey: key,
+          title: FilterQueryHelper.titleOf(this.filterResult, key),
+          names: FilterQueryHelper.namesOf(this.filterResult, key),
+          values: FilterQueryHelper.valuesOf(this.filterResult, key),
+          selected: FilterQueryHelper.selectedFor(this.selectedKeys, this.selectedValues, key),
+          onPick: (k: string, v: string) => this.onPick(k, v)
+        })
+      }, (key: string) => `row_${this.pid}_${key}`)
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ top: AppTheme.SPACE_SM, bottom: AppTheme.SPACE_SM })
+    .backgroundColor(AppTheme.BG_ELEVATED)
   }
 }

@@ -397,7 +397,9 @@ struct Index {
                   this.selectTab(1);
                 }
               })
-                .visibility(this.currentTabIndex === 0 ? Visibility.Visible : Visibility.None)
+                .visibility(this.currentTabIndex === 0 ? Visibility.Visible : Visibility.Hidden)
+                .hitTestBehavior(this.currentTabIndex === 0 ? HitTestMode.Default : HitTestMode.None)
+                .zIndex(this.currentTabIndex === 0 ? 1 : 0)
             }
             if (this.tabReady[1]) {
               ChartsTab({
@@ -408,23 +410,30 @@ struct Index {
                   this.openLibrary(pid);
                 }
               })
-                .visibility(this.currentTabIndex === 1 ? Visibility.Visible : Visibility.None)
+                .visibility(this.currentTabIndex === 1 ? Visibility.Visible : Visibility.Hidden)
+                .hitTestBehavior(this.currentTabIndex === 1 ? HitTestMode.Default : HitTestMode.None)
+                .zIndex(this.currentTabIndex === 1 ? 1 : 0)
             }
             if (this.tabReady[2]) {
               LibraryTab({
                 targetPid: this.libraryTargetPid,
                 targetCategory: this.libraryTargetCategory,
                 targetToken: this.libraryTargetToken,
+                isActive: this.currentTabIndex === 2,
                 onOpenSearch: () => {
                   NavUtil.openSearch();
                 }
               })
-                .visibility(this.currentTabIndex === 2 ? Visibility.Visible : Visibility.None)
+                .visibility(this.currentTabIndex === 2 ? Visibility.Visible : Visibility.Hidden)
+                .hitTestBehavior(this.currentTabIndex === 2 ? HitTestMode.Default : HitTestMode.None)
+                .zIndex(this.currentTabIndex === 2 ? 1 : 0)
             }
             if (this.tabReady[3]) {
               ProfileTab()
                 .padding({ top: this.topInset, left: this.leftInset, right: this.rightInset })
-                .visibility(this.currentTabIndex === 3 ? Visibility.Visible : Visibility.None)
+                .visibility(this.currentTabIndex === 3 ? Visibility.Visible : Visibility.Hidden)
+                .hitTestBehavior(this.currentTabIndex === 3 ? HitTestMode.Default : HitTestMode.None)
+                .zIndex(this.currentTabIndex === 3 ? 1 : 0)
             }
           }
           .width('100%')

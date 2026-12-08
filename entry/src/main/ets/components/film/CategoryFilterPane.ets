@@ -10,7 +10,7 @@ import { LoadingView } from '../common/LoadingView';
 import { EmptyState } from '../common/EmptyState';
 import { ScrollFab } from '../common/ScrollFab';
 import { FloatingRefreshIndicator } from '../common/FloatingRefreshIndicator';
-import { FilterTagRow } from './FilterTagRow';
+import { FilterBarPanel } from './FilterTagRow';
 import { FilterErrorStateView, FilterNavHeader } from './FilterNavHeader';
 import { FilmCard } from './FilmCard';
 import { SourceGuard } from '../../services/SourceGuard';
@@ -26,6 +26,7 @@ export struct CategoryFilterPane {
   @Prop @Watch('onResetPropChange') resetToken: number = 0;
   @Prop topHeaderHeight: number = 0;
   @Prop embedded: boolean = false;
+  @Prop @Watch('onActiveChange') isActive: boolean = true;
   onTotalChange?: (total: number) => void;
   onBack?: () => void;
   onReset?: () => void;
@@ -66,6 +67,7 @@ export struct CategoryFilterPane {
   private lastCollapseScrollY: number = 0;
   private tabsCollapsed: boolean = false;
   private lastCollapseAt: number = 0;
+  private activeSyncTimer: number = -1;
 
   private gridCols(): number { return Breakpoint.gridCols(this.widthBp, this.windowWidth); }
 
@@ -78,7 +80,21 @@ export struct CategoryFilterPane {
 
   aboutToDisappear(): void {
     this.destroyed = true;
+    if (this.activeSyncTimer !== -1) {
+      clearTimeout(this.activeSyncTimer);
+      this.activeSyncTimer = -1;
+    }
     SourceGuard.offReconnect(this.reconnectCb);
+  }
+
+  private onActiveChange(): void {
+    if (!this.isActive || this.destroyed) { return; }
+    this.syncScrollFromScroller(true);
+    if (this.activeSyncTimer !== -1) { clearTimeout(this.activeSyncTimer); }
+    this.activeSyncTimer = setTimeout(() => {
+      this.activeSyncTimer = -1;
+      this.syncScrollFromScroller(true);
+    }, 32);
   }
 
   // ArkTS 多 @Prop 变更会按声明顺序逐一触发 @Watch，微任务合并后再同步，避免新 pid 配旧 initialCategory 误发请求。
@@ -121,10 +137,11 @@ export struct CategoryFilterPane {
   }
 
   private setTabsCollapsed(collapsed: boolean, force: boolean = false): void {
+    const now = Date.now();
     if (this.tabsCollapsed === collapsed) {
+      if (force && this.onTabsCollapseChange) { this.onTabsCollapseChange(collapsed); }
       return;
     }
-    const now = Date.now();
     if (!force && now - this.lastCollapseAt < 260) {
       return;
     }
@@ -135,7 +152,7 @@ export struct CategoryFilterPane {
     }
   }
 
-  private syncTabsCollapse(y: number): void {
+  private syncTabsCollapse(y: number, forceSync: boolean = false): void {
     if (!this.embedded) {
       return;
     }
@@ -144,7 +161,24 @@ export struct CategoryFilterPane {
     const threshold = FilterQueryHelper.filterBarHeight(this.filterResult);
     const now = Date.now();
     const next = FilterQueryHelper.nextTabsCollapsed(y, delta, this.tabsCollapsed, now - this.lastCollapseAt, threshold);
-    this.setTabsCollapsed(next, y <= (threshold > 0 ? threshold : 24));
+    this.setTabsCollapsed(next, forceSync || y <= (threshold > 0 ? threshold : 24));
+  }
+
+  private syncScrollState(y: number, forceTabsSync: boolean = false): void {
+    const safeY = Math.max(0, y);
+    this.scrollY = safeY;
+    this.syncTopFab(safeY);
+    this.syncTabsCollapse(safeY, forceTabsSync);
+  }
+
+  private syncScrollFromScroller(forceTabsSync: boolean = false): void {
+    if (this.destroyed || this.loading) { return; }
+    try {
+      const offset = this.scroller.currentOffset();
+      if (offset !== undefined && offset !== null) {
+        this.syncScrollState(offset.yOffset, forceTabsSync);
+      }
+    } catch (_e) {}
   }
 
   private syncInitialParamsAndLoad(resetMeta: boolean): void {
@@ -176,23 +210,9 @@ export struct CategoryFilterPane {
   }
 
   private setSelected(key: string, value: string): void {
-    const canon = FilterParams.canonical(key);
-    const nextKeys: string[] = [];
-    const nextValues: string[] = [];
-    for (let i = 0; i < this.selectedKeys.length; i++) {
-      if (FilterParams.canonical(this.selectedKeys[i]) === canon) {
-        continue;
-      }
-      nextKeys.push(this.selectedKeys[i]);
-      nextValues.push(this.selectedValues[i]);
-    }
-    const text = (value || '').trim();
-    if (text) {
-      nextKeys.push(canon);
-      nextValues.push(text);
-    }
-    this.selectedKeys = nextKeys;
-    this.selectedValues = nextValues;
+    const next = FilterQueryHelper.updateSelected(this.selectedKeys, this.selectedValues, key, value);
+    this.selectedKeys = next.keys;
+    this.selectedValues = next.values;
   }
 
   private pick(key: string, value: string): void {
@@ -262,6 +282,7 @@ export struct CategoryFilterPane {
         this.fetchLock = false; this.loading = false; this.listLoading = false; this.loadingMore = false;
         this.getUIContext()?.animateTo({ duration: 240, curve: Curve.EaseIn }, () => { this.pullDistance = 0; });
         setTimeout(() => { this.refreshing = false; }, 240);
+        if (reset) { Promise.resolve().then(() => { this.syncScrollFromScroller(true); }); }
         if (fromPull && ok) { RefreshHint.succeed(); }
       }
     }
@@ -270,7 +291,7 @@ export struct CategoryFilterPane {
   private rowIds(): number[] { return Breakpoint.rowIds(this.films.length, this.gridCols()); }
 
   private scrollToTop(): void {
-    this.showTopFab = false; this.lastCollapseScrollY = 0; this.setTabsCollapsed(false, true);
+    this.scrollY = 0; this.showTopFab = false; this.lastCollapseScrollY = 0; this.setTabsCollapsed(false, true);
     this.scroller.scrollTo({ xOffset: 0, yOffset: 0, animation: true });
   }
 
@@ -407,33 +428,14 @@ export struct CategoryFilterPane {
 
             if (FilterQueryHelper.filterKeys(this.filterResult).length > 0) {
               ListItem() {
-                Stack({ alignContent: Alignment.TopStart }) {
-                  Column() {
-                    ForEach(FilterQueryHelper.filterKeys(this.filterResult), (key: string) => {
-                      FilterTagRow({
-                        filterKey: key,
-                        title: FilterQueryHelper.titleOf(this.filterResult, key),
-                        names: FilterQueryHelper.namesOf(this.filterResult, key),
-                        values: FilterQueryHelper.valuesOf(this.filterResult, key),
-                        selected: FilterQueryHelper.selectedFor(this.selectedKeys, this.selectedValues, key),
-                        onPick: (k: string, v: string) => this.pick(k, v)
-                      })
-                    }, (key: string) => `row_${this.pid}_${key}`)
-                  }
-                  .width('100%')
-                  .alignItems(HorizontalAlign.Start)
-                  .padding({ top: AppTheme.SPACE_SM, bottom: AppTheme.SPACE_SM })
-                  .backgroundColor(AppTheme.BG_ELEVATED)
-                  .translate({
-                    y: Math.min(Math.max(0, (this.scrollY - this.topHeaderHeight) * 0.45), FilterQueryHelper.filterBarHeight(this.filterResult))
-                  })
-                }
-                .width('100%')
-                .height(FilterQueryHelper.filterBarHeight(this.filterResult))
-                .backgroundColor(AppTheme.BG_ELEVATED)
-                .clip(true)
+                FilterBarPanel({
+                  pid: this.pid,
+                  filterResult: this.filterResult,
+                  selectedKeys: this.selectedKeys,
+                  selectedValues: this.selectedValues,
+                  onPick: (k: string, v: string) => this.pick(k, v)
+                })
               }
-              .clip(true)
             }
 
             if (!this.embedded || FilterQueryHelper.selectedTags(this.filterResult, this.selectedKeys, this.selectedValues).length > 0) {
@@ -455,11 +457,13 @@ export struct CategoryFilterPane {
           })
           .onAreaChange((_oldValue: Area, newValue: Area) => {
             const h = Number(newValue.height);
-            if (h > 0) { this.listHeight = h; }
+            if (h > 0) { this.listHeight = h; this.syncScrollFromScroller(true); }
+          })
+          .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, currentRatio: number) => {
+            if (isVisible && currentRatio > 0) { this.syncScrollFromScroller(true); }
           })
           .onDidScroll((_offset: number, _state: ScrollState) => {
-            const y = this.scroller.currentOffset().yOffset;
-            this.scrollY = y; this.syncTopFab(y); this.syncTabsCollapse(y);
+            this.syncScrollFromScroller(false);
           })
           .onReachEnd(() => { this.loadData(false); })
         }
