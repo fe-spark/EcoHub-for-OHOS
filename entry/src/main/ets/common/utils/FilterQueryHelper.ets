@@ -4,6 +4,11 @@ import { FilterParams } from './FilterParams';
 import { QueryParams } from './QueryParams';
 import { FilterSelectedTag } from '../../components/film/FilterNavHeader';
 
+export interface FilterSelection {
+  keys: string[];
+  values: string[];
+}
+
 export class FilterQueryHelper {
   static selectedOf(keys: string[], values: string[], key: string): string {
     const index = keys.indexOf(key);
@@ -110,6 +115,25 @@ export class FilterQueryHelper {
       }
     }
     return out;
+  }
+
+  static updateSelected(keys: string[], values: string[], key: string, value: string): FilterSelection {
+    const canon = FilterParams.canonical(key);
+    const nextKeys: string[] = [];
+    const nextValues: string[] = [];
+    for (let i = 0; i < keys.length; i++) {
+      if (FilterParams.canonical(keys[i]) === canon) {
+        continue;
+      }
+      nextKeys.push(keys[i]);
+      nextValues.push(values[i]);
+    }
+    const text = (value || '').trim();
+    if (text) {
+      nextKeys.push(canon);
+      nextValues.push(text);
+    }
+    return { keys: nextKeys, values: nextValues };
   }
 
   static nextTabsCollapsed(y: number, delta: number, current: boolean, elapsedMs: number, closeThreshold: number): boolean {
