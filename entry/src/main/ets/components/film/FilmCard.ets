@@ -175,9 +175,9 @@ export struct FilmCard {
           .hitTestBehavior(HitTestMode.Transparent)
         }
 
-        if (this.film.remarks || this.film.cName) {
+        if (FormatUtil.remarks(this.film.remarks) || this.film.cName) {
           Row() {
-            this.posterTag(this.film.remarks || this.film.cName)
+            this.posterTag(FormatUtil.remarks(this.film.remarks) || this.film.cName)
           }
           .padding(6)
           .hitTestBehavior(HitTestMode.Transparent)

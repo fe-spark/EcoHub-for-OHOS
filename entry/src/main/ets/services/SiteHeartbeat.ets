@@ -7,12 +7,14 @@ import { ServerConfigManager } from './ServerConfigManager';
 import { SourceGuard } from './SourceGuard';
 
 const HEARTBEAT_INTERVAL_MS = 10000;
+const MAINTENANCE_INTERVAL_MS = 3000;
 const MAX_FAILURES = 3;
 
 export class SiteHeartbeat {
   private static instance: SiteHeartbeat;
   private running: boolean = false;
   private probing: boolean = false;
+  private inMaintenance: boolean = false;
   private timerId: number = -1;
   private consecutiveFailures: number = 0;
   private generation: number = 0;
@@ -23,10 +25,18 @@ export class SiteHeartbeat {
     if (!SiteHeartbeat.instance) {
       SiteHeartbeat.instance = new SiteHeartbeat();
       FilmApi.onConfigChange((config: BasicConfig) => {
+        SiteHeartbeat.instance.inMaintenance = config.state === false;
         SiteHeartbeat.instance.checkSiteClosedState(config);
       });
+      HttpClient.onMaintenance = (hint: string) => {
+        FilmApi.notifyMaintenance(hint);
+      };
     }
     return SiteHeartbeat.instance;
+  }
+
+  private currentProbeInterval(): number {
+    return this.inMaintenance ? MAINTENANCE_INTERVAL_MS : HEARTBEAT_INTERVAL_MS;
   }
 
   /**
@@ -36,7 +46,7 @@ export class SiteHeartbeat {
     this.consecutiveFailures = 0;
     this.running = true;
     if (this.timerId === -1 && !this.probing) {
-      this.scheduleNext(HEARTBEAT_INTERVAL_MS);
+      this.scheduleNext(this.currentProbeInterval());
     }
   }
 
@@ -53,6 +63,7 @@ export class SiteHeartbeat {
    */
   public resetFailures(): void {
     this.consecutiveFailures = 0;
+    this.inMaintenance = false;
     this.generation++;
     this.clearTimer();
     if (this.running) {
@@ -174,7 +185,8 @@ export class SiteHeartbeat {
       console.info(`[SiteHeartbeat] 心跳成功: ${requestUrl}`);
       // 明确成功：重置连续故障计数
       this.consecutiveFailures = 0;
-      if (config.privateAccess) {
+      this.inMaintenance = config.state === false;
+      if (config.state !== false && config.privateAccess) {
         const authOk = await HttpClient.getInstance().checkPrivateAccessValid(8000);
         if (currentGen !== this.generation) {
           return;
@@ -221,7 +233,7 @@ export class SiteHeartbeat {
       this.probing = false;
       // 过期探针只负责释放 probing；调度由当前 generation 的探针或 resetFailures 负责
       if (currentGen === this.generation && this.running && !authBlocked && this.consecutiveFailures < MAX_FAILURES) {
-        this.scheduleNext(HEARTBEAT_INTERVAL_MS);
+        this.scheduleNext(this.currentProbeInterval());
       }
     }
   }

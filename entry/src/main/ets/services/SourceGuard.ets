@@ -20,6 +20,10 @@ export class SourceGuard {
     }
   }
 
+  public static isSkipping(): boolean {
+    return SourceGuard.skipCount > 0;
+  }
+
   public static onReconnect(listener: () => void): void {
     if (SourceGuard.listeners.indexOf(listener) < 0) {
       SourceGuard.listeners.push(listener);

@@ -8,14 +8,26 @@ export struct FilterTagRow {
   @Prop @Watch('onSelectChange') values: string[] = [];
   @Prop @Watch('onSelectChange') selected: string = '';
   onPick?: (key: string, value: string) => void;
+  @StorageLink('SAFE_INSET_LEFT') private leftInset: number = 0;
+  @StorageLink('SAFE_INSET_RIGHT') private rightInset: number = 0;
   private scroller: Scroller = new Scroller();
+  private destroyed: boolean = false;
 
   aboutToAppear() {
+    this.destroyed = false;
     this.jumpSelected(false);
   }
 
+  aboutToDisappear() {
+    this.destroyed = true;
+  }
+
   onSelectChange(): void {
-    this.jumpSelected(true);
+    setTimeout(() => {
+      if (!this.destroyed) {
+        this.jumpSelected(true);
+      }
+    }, 0);
   }
 
   private jumpSelected(smooth: boolean): void {
@@ -59,13 +71,13 @@ export struct FilterTagRow {
                   }
                 })
             }
-          }, (name: string, index: number) => `${this.filterKey}_${index}_${name}`)
+          }, (name: string, index: number) => `${this.filterKey}_${index}_${name}_${this.values[index] || ''}_${this.values[index] === this.selected ? '1' : '0'}`)
         }
         .listDirection(Axis.Horizontal)
         .layoutWeight(1)
         .constraintSize({ minWidth: 0 })
         .height(32)
-        .contentEndOffset(AppTheme.SPACE_LG)
+        .contentEndOffset(AppTheme.SPACE_LG + this.rightInset)
         .nestedScroll({
           scrollForward: NestedScrollMode.SELF_FIRST,
           scrollBackward: NestedScrollMode.SELF_FIRST
@@ -80,7 +92,7 @@ export struct FilterTagRow {
       .height(44)
       .justifyContent(FlexAlign.Start)
       .alignItems(VerticalAlign.Center)
-      .padding({ left: AppTheme.SPACE_LG })
+      .padding({ left: AppTheme.SPACE_LG + this.leftInset })
     }
   }
 }

@@ -26,6 +26,12 @@ export interface PlayRouteTarget {
   params: Record<string, Object>;
 }
 
+/**
+ * TODO(清理v2兼容): 停止兼容 v2.x 旧服务端后可一并清理以下过渡逻辑：
+ * 1. `HttpClient.testConnection` 中 `/api/provide/app` 返回 404 时兜底探测 `/api/health` 并调用 `markFallbackV2` 的分支（服务端 `/api/health` 现已作为就绪/维护健康检查端点长期保留，仅需移除客户端 404 降级分支）
+ * 2. 本文件中的 `ServerProtocolVersion.V2`、`isV2`、`canCmsDirectSearch`、`canLivePlay`、`canDanmaku`、`markFallbackV2`、`resolvePlayTarget`（LivePlayPage 跳转）、`protocol_ver@` 持久化及 `V2` 路径映射
+ * 3. `SearchSourceCache.ets` 中的 `canCmsDirectSearch`、`FilmApi.ets` 中的 `isV2` / `getLivePlayInfo` / `getLiveRelate`、`LivePlayPage.ets` 及播放器各处 `canDanmaku` 门控
+ */
 export class ServerCompat {
   private static instance: ServerCompat;
   private version: ServerProtocolVersion = ServerProtocolVersion.V3;
@@ -124,6 +130,7 @@ export class ServerCompat {
     }
   }
 
+  // TODO(清理v2兼容): 停止兼容 v2.x 时与 404 `/api/health` 兜底分支一并移除
   public async markFallbackV2(hostScope: string): Promise<void> {
     this.version = ServerProtocolVersion.V2;
     this.rawVersionStr = 'v2.x-legacy';

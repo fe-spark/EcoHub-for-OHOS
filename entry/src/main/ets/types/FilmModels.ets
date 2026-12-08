@@ -88,6 +88,8 @@ export interface MovieBasicInfo {
   mid: string;
   sourceId: string;
   sourceMid: number;
+  doubanScore?: string;
+  rank?: number;
 }
 
 export interface BannerItem {
@@ -108,6 +110,8 @@ export interface HomeSection {
   id?: string;
   kind?: string;
   title?: string;
+  autoSync?: boolean;
+  syncChartKey?: string;
   nav: CategoryItem;
   movies: MovieBasicInfo[];
   hot: MovieBasicInfo[];

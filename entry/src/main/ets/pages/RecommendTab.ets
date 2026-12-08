@@ -4,6 +4,9 @@ import { AppTheme } from '../common/constants/AppTheme';
 import { FormatUtil } from '../common/utils/FormatUtil';
 import { NavUtil } from '../common/utils/NavUtil';
 import { FilmRow } from '../components/film/FilmRow';
+import { HomeCategoryCapsules } from '../components/film/HomeCategoryCapsules';
+import { HomeDailyStrip } from '../components/film/HomeDailyStrip';
+import { FloatingRefreshIndicator } from '../components/common/FloatingRefreshIndicator';
 import { LoadingView } from '../components/common/LoadingView';
 import { EmptyState } from '../components/common/EmptyState';
 import { AppIcon } from '../components/common/AppIcon';
@@ -13,18 +16,16 @@ import { FavoriteManager } from '../services/FavoriteManager';
 import { RefreshHint } from '../common/utils/RefreshHint';
 import { Breakpoint } from '../common/utils/Breakpoint';
 
-const CAT_FONT: string = 'CalligraphyFont';
-const CAT_ICON_BG: string = 'rgba(250, 140, 22, 0.12)';
-const CAT_ICON_BORDER: string = 'rgba(250, 140, 22, 0.28)';
-const CAT_CHIP_BG: string = 'rgba(255, 255, 255, 0.05)';
-const CAT_CHIP_BORDER: string = 'rgba(255, 255, 255, 0.10)';
-
 @Component
 export struct RecommendTab {
   onOpenSearch?: () => void;
+  onOpenLibrary?: (pid: number, category?: string) => void;
+  onOpenCharts?: () => void;
   @Prop siteName: string = 'EcoHub';
   @State private banners: BannerItem[] = [];
   @State private sections: HomeSection[] = [];
+  @State private dailyFilms: MovieBasicInfo[] = [];
+  @State private dailyBatchIndex: number = 0;
   @State private loading: boolean = true;
   @State private refreshing: boolean = false;
   @State private errorText: string = '';
@@ -67,14 +68,20 @@ export struct RecommendTab {
     if (!fromPull) {
       this.banners = [];
       this.sections = [];
+      this.dailyFilms = [];
       this.loading = true;
       this.errorText = '';
     }
     let ok = false;
     try {
-      const home = await FilmApi.getHome();
+      const homePromise = FilmApi.getHome();
+      const dailyPromise = FilmApi.getDailyUpdates(0, 1, 18).then((r) => r.list).catch(() => ([] as MovieBasicInfo[]));
+      const home = await homePromise;
+      const daily = await dailyPromise;
       this.banners = home.banners;
       this.sections = home.content;
+      this.dailyFilms = daily;
+      this.dailyBatchIndex = 0;
       this.reloadToken = Date.now();
       this.errorText = '';
       ok = true;
@@ -111,58 +118,38 @@ export struct RecommendTab {
   }
 
   private visibleSections(): HomeSection[] {
-    const list = this.sections.filter((s: HomeSection) => {
-      if (this.isCategorySection(s) && s.nav.show === false) {
-        return false;
-      }
-      return this.sectionFilms(s).length > 0;
-    });
-    return list.slice(0, RecommendTab.MAX_HOME_SECTIONS);
+    const categories = this.sections.filter((s: HomeSection) =>
+      this.isCategorySection(s) && s.nav.show !== false && this.sectionFilms(s).length > 0
+    );
+    if (categories.length > 0) {
+      return categories.slice(0, RecommendTab.MAX_HOME_SECTIONS);
+    }
+    // 兜底：站点未配置任何分类楼层时展示推荐流
+    return this.sections.filter((s: HomeSection) => this.sectionFilms(s).length > 0).slice(0, RecommendTab.MAX_HOME_SECTIONS);
+  }
+
+  private dailyBatchFilms(): MovieBasicInfo[] {
+    if (this.dailyFilms.length === 0) {
+      return [];
+    }
+    const batchSize = Math.min(8, this.dailyFilms.length);
+    const out: MovieBasicInfo[] = [];
+    const start = (this.dailyBatchIndex * batchSize) % this.dailyFilms.length;
+    for (let i = 0; i < batchSize; i++) {
+      out.push(this.dailyFilms[(start + i) % this.dailyFilms.length]);
+    }
+    return out;
+  }
+
+  private openLibraryTarget(pid: number, category: string = ''): void {
+    if (this.onOpenLibrary) {
+      this.onOpenLibrary(pid, category);
+    } else if (pid > 0) {
+      NavUtil.openFilter(pid, category);
+    }
   }
   private categoryCapsules(): HomeSection[] {
     return this.sections.filter((s: HomeSection) => this.isCategorySection(s) && s.nav.show !== false);
-  }
-
-  private categoryGlyph(name: string): string {
-    const text = (name || '').trim();
-    if (!text) {
-      return '';
-    }
-    const chars = Array.from(text);
-    return chars.length > 0 ? chars[0] : '';
-  }
-
-  @Builder
-  categoryEntry(section: HomeSection) {
-    Row({ space: this.isWide() ? 6 : (AppTheme.SPACE_SM - 2) }) {
-      if (this.categoryGlyph(section.nav.name)) {
-        Row() {
-          Text(this.categoryGlyph(section.nav.name))
-            .fontFamily(CAT_FONT)
-            .fontSize(this.isWide() ? 11 : 10)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AppTheme.ACCENT)
-        }
-        .width(this.isWide() ? 19 : 17).height(this.isWide() ? 19 : 17)
-        .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
-        .borderRadius(this.isWide() ? 9.5 : 8.5)
-        .backgroundColor(this.isWide() ? 'rgba(250, 140, 22, 0.14)' : CAT_ICON_BG)
-        .border({ width: this.isWide() ? 0.7 : 0.6, color: this.isWide() ? 'rgba(250, 140, 22, 0.32)' : CAT_ICON_BORDER })
-        .clip(true)
-      }
-      Text(section.nav.name)
-        .fontSize(this.isWide() ? 13.5 : 13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(AppTheme.TEXT_PRIMARY)
-        .maxLines(1)
-    }
-    .height(this.isWide() ? 35 : 32)
-    .padding({ left: this.isWide() ? 8 : (AppTheme.SPACE_SM - 2), right: this.isWide() ? 13 : (AppTheme.SPACE_MD - 1) })
-    .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
-    .backgroundColor(this.isWide() ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.05)')
-    .borderRadius(AppTheme.RADIUS_PILL)
-    .border({ width: this.isWide() ? 0.8 : 0.8, color: this.isWide() ? 'rgba(255, 255, 255, 0.12)' : CAT_CHIP_BORDER })
-    .onClick(() => { NavUtil.openFilter(section.nav.id); })
   }
 
   private isWide(): boolean {
@@ -296,38 +283,6 @@ export struct RecommendTab {
   }
 
   @Builder
-  floatingRefreshIndicator() {
-    if (this.pullDistance > 0 || this.refreshing) {
-      Row() {
-        LoadingProgress()
-          .width(22)
-          .height(22)
-          .color(AppTheme.ACCENT)
-      }
-      .width(38)
-      .height(38)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
-      .backgroundColor('rgba(26, 28, 36, 0.75)')
-      .backdropBlur(25)
-      .borderRadius(19)
-      .border({ width: 0.8, color: 'rgba(255, 255, 255, 0.12)' })
-      .shadow({ radius: 12, color: 'rgba(0, 0, 0, 0.38)', offsetY: 2 })
-      .position({
-        x: '50%',
-        y: this.topInset + 48 + this.pullDistance - 38
-      })
-      .markAnchor({ x: '50%', y: 0 })
-      .opacity(Math.max(0, Math.min(1.0, (this.pullDistance - 4) / 16)))
-      .scale({
-        x: Math.min(1.0, 0.5 + 0.5 * (this.pullDistance / 46)),
-        y: Math.min(1.0, 0.5 + 0.5 * (this.pullDistance / 46))
-      })
-      .hitTestBehavior(HitTestMode.Transparent)
-    }
-  }
-
-  @Builder
   centeredState(title: string, subtitle: string, icon: Resource, retryText: string, onRetry: () => void) {
     Scroll() {
       Column() {
@@ -410,46 +365,46 @@ export struct RecommendTab {
             })
 
             // 片库分类快捷导航胶囊
-            if (this.categoryCapsules().length > 0) {
-              Column() {
-                Scroll() {
-                  Row({ space: this.isWide() ? 8 : AppTheme.SPACE_SM }) {
-                    ForEach(this.categoryCapsules(), (section: HomeSection) => {
-                      this.categoryEntry(section)
-                    }, (section: HomeSection) => `cat_${section.nav.id}_${this.reloadToken}`)
-                  }
-                  .padding({
-                    left: AppTheme.SPACE_LG + this.leftInset,
-                    right: AppTheme.SPACE_LG + this.rightInset
-                  })
-                  .justifyContent(FlexAlign.Start)
-                }
-                .scrollable(ScrollDirection.Horizontal)
-                .scrollBar(BarState.Off)
-                .edgeEffect(EdgeEffect.Spring)
-                .align(Alignment.Start)
-                .width('100%')
-                .nestedScroll({
-                  scrollForward: NestedScrollMode.SELF_FIRST,
-                  scrollBackward: NestedScrollMode.SELF_FIRST
-                })
+            HomeCategoryCapsules({
+              sections: this.categoryCapsules(),
+              reloadToken: this.reloadToken,
+              leftInset: this.leftInset,
+              rightInset: this.rightInset,
+              onSelect: (pid: number) => {
+                this.openLibraryTarget(pid);
               }
-              .width('100%')
-              .alignItems(HorizontalAlign.Start)
-              .margin({ bottom: this.isWide() ? 14 : AppTheme.SPACE_LG })
-            }
+            })
 
-            // 各推荐与分类影视横向推荐流（通栏无卡片沉浸背景带）
+            // 紧凑「今日更新」速递条
+            HomeDailyStrip({
+              films: this.dailyBatchFilms(),
+              allCount: this.dailyFilms.length,
+              batchIndex: this.dailyBatchIndex,
+              leftInset: this.leftInset,
+              rightInset: this.rightInset,
+              onNextBatch: () => {
+                this.dailyBatchIndex = this.dailyBatchIndex + 1;
+              },
+              onMore: () => {
+                NavUtil.openDailyUpdates(this.getUIContext());
+              }
+            })
+
+            // 首页专注分类精选楼层（榜单与站内热播统一收敛至「榜单」Tab）
             ForEach(this.visibleSections(), (section: HomeSection) => {
               FilmRow({
                 title: this.sectionTitle(section),
                 films: this.sectionFilms(section),
+                subCategories: this.isCategorySection(section) ? (section.nav.children || []) : [],
                 pid: this.isCategorySection(section) ? section.nav.id : 0,
                 cardWidth: Breakpoint.cardWidth(this.widthBp),
                 leftInset: this.leftInset,
                 rightInset: this.rightInset,
                 onMore: this.isCategorySection(section) ? () => {
-                  NavUtil.openFilter(section.nav.id);
+                  this.openLibraryTarget(section.nav.id);
+                } : undefined,
+                onSelectSubCategory: this.isCategorySection(section) ? (cat) => {
+                  this.openLibraryTarget(section.nav.id, `${cat.id}`);
                 } : undefined
               })
             }, (section: HomeSection, index: number) => `sec_${section.id || section.nav.id}_${index}_${this.reloadToken}`)
@@ -481,7 +436,11 @@ export struct RecommendTab {
       }
 
       // 2. 状态栏安全区悬浮刷新指示器（位于内容之上，Header 之下）
-      this.floatingRefreshIndicator()
+      FloatingRefreshIndicator({
+        pullDistance: this.pullDistance,
+        refreshing: this.refreshing,
+        topOffset: this.topInset + 48
+      })
 
       // 3. 连续 60fps 渐变 Header（位于顶层，背景随滚动深度无缝过渡 0.0 -> 1.0）
       this.headerRow()
