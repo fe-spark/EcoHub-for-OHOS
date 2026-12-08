@@ -1,4 +1,4 @@
-import { FilterResult } from '../../types/FilmModels';
+import { FilterSearchMeta } from '../../types/FilmModels';
 import { AppTheme } from '../constants/AppTheme';
 import { FilterParams } from './FilterParams';
 import { QueryParams } from './QueryParams';
@@ -33,36 +33,36 @@ export class FilterQueryHelper {
     return query;
   }
 
-  static titleOf(result: FilterResult | null, key: string): string {
-    if (!result) {
+  static titleOf(search: FilterSearchMeta | null, key: string): string {
+    if (!search) {
       return key;
     }
-    const idx = result.search.titleKeys.indexOf(key);
-    return idx >= 0 ? result.search.titles[idx] : key;
+    const idx = search.titleKeys.indexOf(key);
+    return idx >= 0 ? search.titles[idx] : key;
   }
 
-  static namesOf(result: FilterResult | null, key: string): string[] {
-    if (!result) {
+  static namesOf(search: FilterSearchMeta | null, key: string): string[] {
+    if (!search) {
       return [];
     }
-    const idx = result.search.tagKeys.indexOf(key);
-    return idx >= 0 ? result.search.tagNames[idx] : [];
+    const idx = search.tagKeys.indexOf(key);
+    return idx >= 0 ? search.tagNames[idx] : [];
   }
 
-  static valuesOf(result: FilterResult | null, key: string): string[] {
-    if (!result) {
+  static valuesOf(search: FilterSearchMeta | null, key: string): string[] {
+    if (!search) {
       return [];
     }
-    const idx = result.search.tagKeys.indexOf(key);
-    return idx >= 0 ? result.search.tagValues[idx] : [];
+    const idx = search.tagKeys.indexOf(key);
+    return idx >= 0 ? search.tagValues[idx] : [];
   }
 
-  static labelOf(result: FilterResult | null, key: string, value: string): string {
+  static labelOf(search: FilterSearchMeta | null, key: string, value: string): string {
     if (!value) {
       return '';
     }
-    const values = FilterQueryHelper.valuesOf(result, key);
-    const names = FilterQueryHelper.namesOf(result, key);
+    const values = FilterQueryHelper.valuesOf(search, key);
+    const names = FilterQueryHelper.namesOf(search, key);
     for (let i = 0; i < values.length; i++) {
       if (values[i] === value) {
         return names[i] || value;
@@ -71,15 +71,15 @@ export class FilterQueryHelper {
     return value;
   }
 
-  static filterKeys(result: FilterResult | null): string[] {
-    if (!result) {
+  static filterKeys(search: FilterSearchMeta | null): string[] {
+    if (!search) {
       return [];
     }
     const avail: string[] = [];
-    const all = result.search.tagKeys.concat(result.search.sortList);
+    const all = search.tagKeys.concat(search.sortList);
     for (let i = 0; i < all.length; i++) {
       const k = all[i];
-      if (FilterQueryHelper.namesOf(result, k).length > 0 && avail.indexOf(k) < 0) {
+      if (FilterQueryHelper.namesOf(search, k).length > 0 && avail.indexOf(k) < 0) {
         avail.push(k);
       }
     }
@@ -89,7 +89,7 @@ export class FilterQueryHelper {
         keys.push(k);
       }
     };
-    const order = result.search.sortList.concat(['Category', 'Plot', 'Area', 'Language', 'Year', 'Sort']);
+    const order = search.sortList.concat(['Category', 'Plot', 'Area', 'Language', 'Year', 'Sort']);
     for (let i = 0; i < order.length; i++) {
       add(order[i]);
     }
@@ -99,17 +99,17 @@ export class FilterQueryHelper {
     return keys;
   }
 
-  static filterBarHeight(result: FilterResult | null): number {
-    const len = FilterQueryHelper.filterKeys(result).length;
+  static filterBarHeight(search: FilterSearchMeta | null): number {
+    const len = FilterQueryHelper.filterKeys(search).length;
     return len > 0 ? len * 44 + AppTheme.SPACE_SM * 2 : 0;
   }
 
-  static selectedTags(result: FilterResult | null, keys: string[], values: string[]): FilterSelectedTag[] {
+  static selectedTags(search: FilterSearchMeta | null, keys: string[], values: string[]): FilterSelectedTag[] {
     const out: FilterSelectedTag[] = [];
-    const rows = FilterQueryHelper.filterKeys(result);
+    const rows = FilterQueryHelper.filterKeys(search);
     for (let i = 0; i < rows.length; i++) {
       const key = rows[i];
-      const label = FilterQueryHelper.labelOf(result, key, FilterQueryHelper.selectedFor(keys, values, key));
+      const label = FilterQueryHelper.labelOf(search, key, FilterQueryHelper.selectedFor(keys, values, key));
       if (label && label !== '全部') {
         out.push({ key: key, label: label });
       }

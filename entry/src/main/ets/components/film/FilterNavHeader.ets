@@ -1,7 +1,10 @@
 import { AppTheme } from '../../common/constants/AppTheme';
+import { Breakpoint } from '../../common/utils/Breakpoint';
+import { MovieBasicInfo } from '../../types/FilmModels';
 import { AppIcon } from '../common/AppIcon';
 import { BackIcon } from '../common/BackIcon';
 import { EmptyState } from '../common/EmptyState';
+import { FilmCard } from './FilmCard';
 
 export interface FilterSelectedTag {
   key: string;
@@ -131,5 +134,35 @@ export struct FilterErrorStateView {
       .width('100%')
       .alignItems(HorizontalAlign.Center)
     }
+  }
+}
+
+@Component
+export struct FilterFilmRow {
+  @Prop rowFilms: MovieBasicInfo[] = [];
+  @Prop cols: number = 3;
+  @Prop rowIndex: number = 0;
+  @Prop leftInset: number = 0;
+  @Prop rightInset: number = 0;
+
+  build() {
+    Row({ space: AppTheme.SPACE_SM }) {
+      ForEach(Breakpoint.colIds(this.cols), (col: number) => {
+        if (col < this.rowFilms.length) {
+          FilmCard({ film: this.rowFilms[col] })
+            .layoutWeight(1)
+            .constraintSize({ minWidth: 0 })
+        } else {
+          Column().layoutWeight(1).constraintSize({ minWidth: 0 })
+        }
+      }, (col: number) => `film_col_${this.cols}_${this.rowIndex}_${col}_${col < this.rowFilms.length ? this.rowFilms[col].id : 0}`)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
+    .padding({
+      left: AppTheme.SPACE_MD + this.leftInset,
+      right: AppTheme.SPACE_MD + this.rightInset,
+      bottom: AppTheme.SPACE_MD
+    })
   }
 }

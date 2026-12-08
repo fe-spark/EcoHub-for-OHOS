@@ -387,6 +387,7 @@ struct Index {
             if (this.tabReady[0]) {
               RecommendTab({
                 siteName: this.siteName,
+                isActive: this.currentTabIndex === 0,
                 onOpenSearch: () => {
                   NavUtil.openSearch();
                 },

@@ -1,5 +1,5 @@
 import { FilmApi } from '../../api/FilmApi';
-import { FilterResult, MovieBasicInfo } from '../../types/FilmModels';
+import { FilterResult, FilterSearchMeta, MovieBasicInfo } from '../../types/FilmModels';
 import { AppTheme } from '../../common/constants/AppTheme';
 import { HttpClient } from '../../common/network/HttpClient';
 import { FilterParams } from '../../common/utils/FilterParams';
@@ -11,8 +11,7 @@ import { EmptyState } from '../common/EmptyState';
 import { ScrollFab } from '../common/ScrollFab';
 import { FloatingRefreshIndicator } from '../common/FloatingRefreshIndicator';
 import { FilterBarPanel } from './FilterTagRow';
-import { FilterErrorStateView, FilterNavHeader } from './FilterNavHeader';
-import { FilmCard } from './FilmCard';
+import { FilterErrorStateView, FilterFilmRow, FilterNavHeader } from './FilterNavHeader';
 import { SourceGuard } from '../../services/SourceGuard';
 import { FavoriteManager } from '../../services/FavoriteManager';
 
@@ -51,7 +50,7 @@ export struct CategoryFilterPane {
   @State private selectedValues: string[] = [];
   @State private fetchLock: boolean = false;
   @State private listHeight: number = 0;
-  @State private scrollY: number = 0;
+  private scrollY: number = 0;
   @State private showTopFab: boolean = false;
   @StorageLink('WIDTH_BP') private widthBp: string = 'sm';
   @StorageLink('WINDOW_WIDTH') private windowWidth: number = 360;
@@ -152,13 +151,15 @@ export struct CategoryFilterPane {
     }
   }
 
+  private searchMeta(): FilterSearchMeta | null { return this.filterResult ? this.filterResult.search : null; }
+
   private syncTabsCollapse(y: number, forceSync: boolean = false): void {
     if (!this.embedded) {
       return;
     }
     const delta = y - this.lastCollapseScrollY;
     this.lastCollapseScrollY = y;
-    const threshold = FilterQueryHelper.filterBarHeight(this.filterResult);
+    const threshold = FilterQueryHelper.filterBarHeight(this.searchMeta());
     const now = Date.now();
     const next = FilterQueryHelper.nextTabsCollapsed(y, delta, this.tabsCollapsed, now - this.lastCollapseAt, threshold);
     this.setTabsCollapsed(next, forceSync || y <= (threshold > 0 ? threshold : 24));
@@ -257,7 +258,7 @@ export struct CategoryFilterPane {
     if (reset) {
       if (fromPull) {
         this.listLoading = false;
-      } else if (FilterQueryHelper.filterKeys(this.filterResult).length === 0) {
+      } else if (FilterQueryHelper.filterKeys(this.searchMeta()).length === 0) {
         this.films = []; this.loading = true; this.listLoading = false; this.errorText = '';
       } else {
         this.listLoading = true; this.loading = false; this.errorText = '';
@@ -281,7 +282,7 @@ export struct CategoryFilterPane {
       if (seq === this.loadSeq && !this.destroyed) {
         this.fetchLock = false; this.loading = false; this.listLoading = false; this.loadingMore = false;
         this.getUIContext()?.animateTo({ duration: 240, curve: Curve.EaseIn }, () => { this.pullDistance = 0; });
-        setTimeout(() => { this.refreshing = false; }, 240);
+        setTimeout(() => { if (!this.destroyed) { this.refreshing = false; } }, 240);
         if (reset) { Promise.resolve().then(() => { this.syncScrollFromScroller(true); }); }
         if (fromPull && ok) { RefreshHint.succeed(); }
       }
@@ -330,39 +331,17 @@ export struct CategoryFilterPane {
     }
   }
 
-  @Builder
-  filmCell(index: number) {
-    if (index < this.films.length) {
-      FilmCard({ film: this.films[index] })
-        .layoutWeight(1)
-        .constraintSize({ minWidth: 0 })
-    } else {
-      Column().layoutWeight(1).constraintSize({ minWidth: 0 })
-    }
-  }
-
-  @Builder
-  filmRow(row: number) {
-    Row({ space: AppTheme.SPACE_SM }) {
-      ForEach(Breakpoint.colIds(this.gridCols()), (col: number) => {
-        this.filmCell(row * this.gridCols() + col)
-      }, (col: number) => `film_col_${this.gridCols()}_${row}_${col}`)
-    }
-    .width('100%')
-    .alignItems(VerticalAlign.Top)
-    .padding({
-      left: AppTheme.SPACE_MD + this.leftInset,
-      right: AppTheme.SPACE_MD + this.rightInset,
-      bottom: AppTheme.SPACE_MD
-    })
+  private rowFilms(row: number): MovieBasicInfo[] {
+    const cols = this.gridCols();
+    return this.films.slice(row * cols, (row + 1) * cols);
   }
 
   @Builder
   navHeader() {
-    if (!this.embedded || FilterQueryHelper.selectedTags(this.filterResult, this.selectedKeys, this.selectedValues).length > 0) {
+    if (!this.embedded || FilterQueryHelper.selectedTags(this.searchMeta(), this.selectedKeys, this.selectedValues).length > 0) {
       FilterNavHeader({
         total: this.total,
-        tags: FilterQueryHelper.selectedTags(this.filterResult, this.selectedKeys, this.selectedValues),
+        tags: FilterQueryHelper.selectedTags(this.searchMeta(), this.selectedKeys, this.selectedValues),
         topInset: 0,
         showBack: !this.embedded,
         showTotal: !this.embedded,
@@ -399,7 +378,15 @@ export struct CategoryFilterPane {
       ListItem() { EmptyState({ title: '没有符合条件的影片', icon: $r('sys.symbol.film') }) }
     } else {
       ForEach(this.rowIds(), (row: number) => {
-        ListItem() { this.filmRow(row) }
+        ListItem() {
+          FilterFilmRow({
+            rowFilms: this.rowFilms(row),
+            cols: this.gridCols(),
+            rowIndex: row,
+            leftInset: this.leftInset,
+            rightInset: this.rightInset
+          })
+        }
       }, (row: number) => `film_row_${this.pid}_${this.gridCols()}_${row}_${this.films[row * this.gridCols()].id}`)
     }
     ListItem() {
@@ -426,11 +413,11 @@ export struct CategoryFilterPane {
               }
             }
 
-            if (FilterQueryHelper.filterKeys(this.filterResult).length > 0) {
+            if (FilterQueryHelper.filterKeys(this.searchMeta()).length > 0) {
               ListItem() {
                 FilterBarPanel({
                   pid: this.pid,
-                  filterResult: this.filterResult,
+                  search: this.searchMeta(),
                   selectedKeys: this.selectedKeys,
                   selectedValues: this.selectedValues,
                   onPick: (k: string, v: string) => this.pick(k, v)
@@ -438,7 +425,7 @@ export struct CategoryFilterPane {
               }
             }
 
-            if (!this.embedded || FilterQueryHelper.selectedTags(this.filterResult, this.selectedKeys, this.selectedValues).length > 0) {
+            if (!this.embedded || FilterQueryHelper.selectedTags(this.searchMeta(), this.selectedKeys, this.selectedValues).length > 0) {
               ListItemGroup({ header: this.navHeader }) {
                 this.filterBodyItems()
               }
@@ -457,10 +444,13 @@ export struct CategoryFilterPane {
           })
           .onAreaChange((_oldValue: Area, newValue: Area) => {
             const h = Number(newValue.height);
-            if (h > 0) { this.listHeight = h; this.syncScrollFromScroller(true); }
+            if (h > 0) {
+              this.listHeight = h;
+              if (this.isActive) { this.syncScrollFromScroller(true); }
+            }
           })
           .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, currentRatio: number) => {
-            if (isVisible && currentRatio > 0) { this.syncScrollFromScroller(true); }
+            if (this.isActive && isVisible && currentRatio > 0) { this.syncScrollFromScroller(true); }
           })
           .onDidScroll((_offset: number, _state: ScrollState) => {
             this.syncScrollFromScroller(false);

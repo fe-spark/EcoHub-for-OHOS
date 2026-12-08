@@ -22,6 +22,7 @@ export struct RecommendTab {
   onOpenLibrary?: (pid: number, category?: string) => void;
   onOpenCharts?: () => void;
   @Prop siteName: string = 'EcoHub';
+  @Prop isActive: boolean = true;
   @State private banners: BannerItem[] = [];
   @State private sections: HomeSection[] = [];
   @State private dailyFilms: MovieBasicInfo[] = [];
@@ -361,7 +362,8 @@ export struct RecommendTab {
 
             HomeBanner({
               banners: this.banners,
-              reloadToken: this.reloadToken
+              reloadToken: this.reloadToken,
+              isActive: this.isActive
             })
 
             // 片库分类快捷导航胶囊

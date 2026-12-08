@@ -1,6 +1,6 @@
 import { AppTheme } from '../../common/constants/AppTheme';
 import { FilterQueryHelper } from '../../common/utils/FilterQueryHelper';
-import { FilterResult } from '../../types/FilmModels';
+import { FilterSearchMeta } from '../../types/FilmModels';
 
 @Component
 export struct FilterTagRow {
@@ -102,19 +102,19 @@ export struct FilterTagRow {
 @Component
 export struct FilterBarPanel {
   @Prop pid: string = '';
-  @Prop filterResult: FilterResult | null = null;
+  @Prop search: FilterSearchMeta | null = null;
   @Prop selectedKeys: string[] = [];
   @Prop selectedValues: string[] = [];
   onPick: (key: string, value: string) => void = () => {};
 
   build() {
     Column() {
-      ForEach(FilterQueryHelper.filterKeys(this.filterResult), (key: string) => {
+      ForEach(FilterQueryHelper.filterKeys(this.search), (key: string) => {
         FilterTagRow({
           filterKey: key,
-          title: FilterQueryHelper.titleOf(this.filterResult, key),
-          names: FilterQueryHelper.namesOf(this.filterResult, key),
-          values: FilterQueryHelper.valuesOf(this.filterResult, key),
+          title: FilterQueryHelper.titleOf(this.search, key),
+          names: FilterQueryHelper.namesOf(this.search, key),
+          values: FilterQueryHelper.valuesOf(this.search, key),
           selected: FilterQueryHelper.selectedFor(this.selectedKeys, this.selectedValues, key),
           onPick: (k: string, v: string) => this.onPick(k, v)
         })

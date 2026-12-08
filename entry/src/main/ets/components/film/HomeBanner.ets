@@ -9,6 +9,7 @@ import { AppIcon } from '../common/AppIcon';
 export struct HomeBanner {
   @Prop banners: BannerItem[] = [];
   @Prop @Watch('onReloadChange') reloadToken: number = 0;
+  @Prop isActive: boolean = true;
   @StorageLink('WIDTH_BP') private widthBp: string = 'sm';
   @StorageLink('WINDOW_WIDTH') private windowWidth: number = 360;
   @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640;
@@ -307,7 +308,7 @@ export struct HomeBanner {
               }
             }, (item: BannerItem, index: number) => `banner_${item.id}_${index}_${this.reloadToken}`)
           }
-          .autoPlay(this.banners.length > 1)
+          .autoPlay(this.isActive && this.banners.length > 1)
           .interval(4800)
           .loop(this.banners.length > 1)
           .indicator(false)
