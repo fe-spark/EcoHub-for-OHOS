@@ -6,6 +6,7 @@ import { PlayerTipKind } from './PlayerPan';
 import { PlayerScale, PlayerScaleItem, PlayerScaleMode } from './PlayerScale';
 import { DanmakuLoadState, DanmakuStatusDot, DanmakuStatusTone } from './DanmakuStatus';
 import { APP_KEY_DANMAKU_STATE, defaultDanmakuLoadState } from './DanmakuCandidateSheet';
+import { AppSettingsManager } from '../../services/AppSettingsManager';
 
 @Component
 export struct PlayerTip {
@@ -80,7 +81,7 @@ export struct PlayerLoadingCard {
   @Prop @Watch('onVisibleChange') visible: boolean = false;
   @Prop @Watch('onAllowRetryChange') allowRetry: boolean = false;
   @Prop @Watch('onOpeningChange') opening: boolean = false;
-  @Prop seeking: boolean = false;
+  @Prop @Watch('onSeekingChange') seeking: boolean = false;
   onRetry?: () => void;
 
   @State private showCard: boolean = false;
@@ -107,10 +108,10 @@ export struct PlayerLoadingCard {
   }
 
   private onOpeningChange(): void {
-    this.hideRetry();
-    this.clearAllTimers();
-    this.showCard = false;
-    this.shownAt = 0;
+    this.syncGates();
+  }
+
+  private onSeekingChange(): void {
     this.syncGates();
   }
 
@@ -223,6 +224,7 @@ export struct PlayerLoadingCard {
   }
 
   private doShow(): void {
+    this.clearShowTimer();
     this.showCard = true;
     this.shownAt = Date.now();
   }
@@ -347,6 +349,7 @@ export struct PlayerSettingsDialog {
   onPickSpeed: (index: number) => void = (_index: number) => {}
   onPickScale: (mode: number) => void = (_mode: number) => {}
   onToggleMute: () => void = () => {}
+  showAdFilter: boolean = false
   onOpenDanmaku?: () => void
   onClose?: () => void
   @State private currentSpeed: string = '1.0x'
@@ -354,6 +357,7 @@ export struct PlayerSettingsDialog {
   @State private currentMuted: boolean = false
   @StorageProp(APP_KEY_DANMAKU_STATE) private liveDanmakuState: DanmakuLoadState = defaultDanmakuLoadState()
   @StorageLink('SETTING_DANMAKU_ENABLED') private liveDanmakuEnabled: boolean = true
+  @StorageLink('SETTING_AD_FILTER') private adFilterEnabled: boolean = false
   @StorageLink('SAFE_INSET_BOTTOM') private bottomInset: number = 16
 
   aboutToAppear(): void {
@@ -376,6 +380,21 @@ export struct PlayerSettingsDialog {
     } else if (this.controller) {
       this.controller.close()
     }
+  }
+
+  private applyMuted(next: boolean): void {
+    if (next === this.currentMuted) {
+      return
+    }
+    this.currentMuted = next
+    this.onToggleMute()
+  }
+
+  private applyAdFilter(next: boolean): void {
+    if (next === this.adFilterEnabled) {
+      return
+    }
+    AppSettingsManager.getInstance().setAdFilter(next)
   }
 
   build() {
@@ -408,12 +427,16 @@ export struct PlayerSettingsDialog {
         .onClick(() => this.close())
       }
       .width('100%')
+      .padding({ left: 18, right: 18 })
 
-      Column({ space: 8 }) {
-        Text('播放速度')
+      Scroll() {
+        Column({ space: 16 }) {
+          Column({ space: 8 }) {
+            Text('播放速度')
           .fontSize(12)
           .fontColor('rgba(255, 255, 255, 0.55)')
           .width('100%')
+          .padding({ left: 18, right: 18 })
         Scroll() {
           Row({ space: 8 }) {
             ForEach(PlayerSpeed.labels(), (label: string, index: number) => {
@@ -440,7 +463,7 @@ export struct PlayerSettingsDialog {
               })
             }, (label: string) => `set_spd_${label}`)
           }
-          .padding({ left: 2, right: 2, top: 2, bottom: 4 })
+          .padding({ left: 18, right: 18, top: 2, bottom: 4 })
         }
         .width('100%')
         .scrollable(ScrollDirection.Horizontal)
@@ -484,48 +507,15 @@ export struct PlayerSettingsDialog {
         .width('100%')
       }
       .width('100%')
+      .padding({ left: 18, right: 18 })
 
-      Row() {
-        Row({ space: 8 }) {
-          SymbolGlyph(this.currentMuted ? $r('sys.symbol.speaker_slash_fill') : $r('sys.symbol.speaker_wave_2_fill'))
-            .fontSize(18)
-            .fontColor(['#FFFFFF'])
-          Text(this.currentMuted ? '已静音' : '声音')
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#FFFFFF')
-        }
-        .alignItems(VerticalAlign.Center)
-
-        Blank()
-
-        Row() {
-          Text(this.currentMuted ? '关闭' : '开启')
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.currentMuted ? 'rgba(255, 255, 255, 0.65)' : '#FFFFFF')
-        }
-        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-        .backgroundColor(this.currentMuted ? 'rgba(255, 255, 255, 0.10)' : AppTheme.ACCENT)
-        .borderRadius(12)
-      }
-      .width('100%')
-      .height(44)
-      .padding({ left: 12, right: 12 })
-      .backgroundColor('rgba(255, 255, 255, 0.08)')
-      .borderRadius(14)
-      .onClick(() => {
-        this.currentMuted = !this.currentMuted
-        this.onToggleMute()
-      })
-
-      if (this.canDanmaku && this.onOpenDanmaku) {
+      Column({ space: 10 }) {
         Row() {
           Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.ellipsis_message_1'))
+            SymbolGlyph(this.currentMuted ? $r('sys.symbol.speaker_slash_fill') : $r('sys.symbol.speaker_wave_2_fill'))
               .fontSize(18)
               .fontColor(['#FFFFFF'])
-            Text('弹幕与选片')
+            Text('静音')
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor('#FFFFFF')
@@ -534,19 +524,12 @@ export struct PlayerSettingsDialog {
 
           Blank()
 
-          Row({ space: 6 }) {
-            if (this.liveDanmakuEnabled && this.liveStatusTone() !== DanmakuStatusTone.NONE) {
-              DanmakuStatusDot({ tone: this.liveStatusTone() })
-            }
-            Text(!this.liveDanmakuEnabled ? '已关闭' : (this.liveShortLabel() !== '' ? this.liveShortLabel() : '已开启'))
-              .fontSize(12)
-              .fontColor('rgba(255, 255, 255, 0.80)')
-              .maxLines(1)
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(12)
-              .fontColor(['rgba(255, 255, 255, 0.55)'])
-          }
-          .alignItems(VerticalAlign.Center)
+          Toggle({ type: ToggleType.Switch, isOn: this.currentMuted })
+            .selectedColor(AppTheme.ACCENT)
+            .switchPointColor(Color.White)
+            .onChange((isOn: boolean) => {
+              this.applyMuted(isOn)
+            })
         }
         .width('100%')
         .height(44)
@@ -554,20 +537,101 @@ export struct PlayerSettingsDialog {
         .backgroundColor('rgba(255, 255, 255, 0.08)')
         .borderRadius(14)
         .onClick(() => {
-          const cb = this.onOpenDanmaku
-          this.close()
-          if (cb) {
-            cb()
-          }
+          this.applyMuted(!this.currentMuted)
         })
+
+        if (this.showAdFilter) {
+          Row() {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(18)
+                .fontColor(['#FFFFFF'])
+              Text('广告过滤')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#FFFFFF')
+            }
+            .alignItems(VerticalAlign.Center)
+
+            Blank()
+
+            Toggle({ type: ToggleType.Switch, isOn: this.adFilterEnabled })
+              .selectedColor(AppTheme.ACCENT)
+              .switchPointColor(Color.White)
+              .onChange((isOn: boolean) => {
+                this.applyAdFilter(isOn)
+              })
+          }
+          .width('100%')
+          .height(44)
+          .padding({ left: 12, right: 12 })
+          .backgroundColor('rgba(255, 255, 255, 0.08)')
+          .borderRadius(14)
+          .onClick(() => {
+            this.applyAdFilter(!this.adFilterEnabled)
+          })
+        }
+
+        if (this.canDanmaku && this.onOpenDanmaku) {
+          Row() {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.ellipsis_message_1'))
+                .fontSize(18)
+                .fontColor(['#FFFFFF'])
+              Text('弹幕与选片')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#FFFFFF')
+            }
+            .alignItems(VerticalAlign.Center)
+
+            Blank()
+
+            Row({ space: 6 }) {
+              if (this.liveDanmakuEnabled && this.liveStatusTone() !== DanmakuStatusTone.NONE) {
+                DanmakuStatusDot({ tone: this.liveStatusTone() })
+              }
+              Text(!this.liveDanmakuEnabled ? '已关闭' : (this.liveShortLabel() !== '' ? this.liveShortLabel() : '已开启'))
+                .fontSize(12)
+                .fontColor('rgba(255, 255, 255, 0.80)')
+                .maxLines(1)
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(12)
+                .fontColor(['rgba(255, 255, 255, 0.55)'])
+            }
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .height(44)
+          .padding({ left: 12, right: 12 })
+          .backgroundColor('rgba(255, 255, 255, 0.08)')
+          .borderRadius(14)
+          .onClick(() => {
+            const cb = this.onOpenDanmaku
+            this.close()
+            if (cb) {
+              cb()
+            }
+          })
+        }
       }
+      .width('100%')
+      .padding({ left: 18, right: 18 })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .constraintSize({ maxHeight: this.isPortrait ? 520 : 240 })
     }
     .width('calc(100% - 32vp)')
     .constraintSize({ maxWidth: 520 })
     .margin({ left: 16, right: 16, bottom: Math.max(16, this.bottomInset + 8) })
-    .padding({ left: 18, right: 18, top: 16, bottom: 16 })
+    .padding({ top: 16, bottom: 16 })
     .backgroundColor('rgba(24, 26, 34, 0.94)')
     .borderRadius(20)
+    .clip(true)
     .border({ width: 0.5, color: 'rgba(255, 255, 255, 0.16)' })
     .shadow({ radius: 24, color: 'rgba(0, 0, 0, 0.45)', offsetY: 8 })
   }

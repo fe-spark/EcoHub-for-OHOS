@@ -384,6 +384,7 @@ struct LivePlayPage {
       reloadToken: this.playToken,
       title: this.playTitle,
       allowDanmaku: false,
+      allowAdFilter: false,
       poster: this.picture,
       initialTime: this.initialTime,
       showBack: true,

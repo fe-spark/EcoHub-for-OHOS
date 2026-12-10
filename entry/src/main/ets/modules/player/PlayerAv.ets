@@ -19,6 +19,8 @@ export class PlayerAvListener {
   onTime: (time: number) => void = (_time: number) => {};
   onFinish: () => void = () => {};
   onError: (detail?: string) => void = (_detail?: string) => {};
+  onAdFilterFallback: () => void = () => {};
+  onAdFiltered: (message: string) => void = (_message: string) => {};
   onSeeked: (timeSec: number, seq: number) => void = (_timeSec: number, _seq: number) => {};
   onBuffer: (buffered: number) => void = (_buffered: number) => {};
   onStalled: (stalled: boolean) => void = (_stalled: boolean) => {};
@@ -30,6 +32,8 @@ export class PlayerAvListener {
  */
 export class PlayerAv {
   static readonly MS_PER_SEC: number = 1000;
+  static readonly STALL_THRESHOLD_MS: number = 2000;
+  static readonly EOF_STALL_GUARD_MS: number = 300;
 
   readonly listener: PlayerAvListener = new PlayerAvListener();
   private ijk: IjkMediaPlayer | undefined = undefined;
@@ -43,6 +47,14 @@ export class PlayerAv {
   private progressTimer: number = -1;
   private pendingUrl: string = '';
   private pendingGen: number = 0;
+  private filteredOrigin: string = '';
+  private filterCleanUrl: string = '';
+  private filterFallbackTried: boolean = false;
+  private filterSummaryNotified: boolean = false;
+  private userPaused: boolean = false;
+  private lastProgressMs: number = -1;
+  private lastProgressAdvanceAt: number = 0;
+  private stallEmitted: boolean = false;
 
   setXComponentContext(context: object, surfaceId: string): void {
     console.info(`[PlayerAv] setXComponentContext: ${surfaceId}`);
@@ -78,8 +90,16 @@ export class PlayerAv {
   getVideoHeight(): number {
     return this.ijk ? this.ijk.getVideoHeight() : 0;
   }
-  async open(url: string): Promise<void> {
+  async open(url: string, allowAdFilter: boolean = true): Promise<void> {
     const gen = ++this.gen;
+    this.userPaused = false;
+    this.resetProgressWatch(true);
+    if (allowAdFilter) {
+      this.filterFallbackTried = false;
+      this.filteredOrigin = '';
+    }
+    this.filterCleanUrl = '';
+    this.filterSummaryNotified = false;
     console.info(`[PlayerAv] ijkplayer 开始打开: ${url}`);
     this.stopProgressTimer();
     this.pendingUrl = '';
@@ -96,6 +116,12 @@ export class PlayerAv {
 
     if (gen !== this.gen) {
       return;
+    }
+    const wrapped = PlayerPlayableUrl.wrapAdFilterUrl(playable, allowAdFilter);
+    if (wrapped !== playable) {
+      this.filteredOrigin = playable;
+      this.filterCleanUrl = wrapped;
+      playable = wrapped;
     }
     this.url = playable;
 
@@ -146,10 +172,39 @@ export class PlayerAv {
     } catch (err) {
       console.error(`[PlayerAv] startPlayInternal 异常: ${JSON.stringify(err)}`);
       if (gen === this.gen) {
+        if (this.tryAdFilterFallback()) {
+          return;
+        }
         const msg = err instanceof Error ? (err.message || String(err)) : String(err);
         this.listener.onError(msg || 'ijkplayer open error');
       }
     }
+  }
+
+  tryAdFilterFallback(): boolean {
+    if (this.filteredOrigin.length === 0 || this.filterFallbackTried) {
+      return false;
+    }
+    const origin = this.filteredOrigin;
+    this.filteredOrigin = '';
+    this.filterCleanUrl = '';
+    this.filterFallbackTried = true;
+    this.filterSummaryNotified = true;
+    this.listener.onAdFilterFallback();
+    this.open(origin, false);
+    return true;
+  }
+
+  private async checkAdFilterSummary(gen: number, cleanUrl: string): Promise<void> {
+    if (!cleanUrl || gen !== this.gen || this.filterFallbackTried || this.filterSummaryNotified) {
+      return;
+    }
+    const info = await PlayerPlayableUrl.fetchAdFilterSummary(cleanUrl);
+    if (!info || gen !== this.gen || this.filterFallbackTried || this.filterSummaryNotified) {
+      return;
+    }
+    this.filterSummaryNotified = true;
+    this.listener.onAdFiltered(PlayerPlayableUrl.formatAdFilterSummary(info));
   }
 
   play(): void {
@@ -157,6 +212,9 @@ export class PlayerAv {
     if (ijk) {
       console.info(`[PlayerAv] ijkplayer.start()`);
       try {
+        this.userPaused = false;
+        this.resetProgressWatch(true);
+        this.lastProgressAdvanceAt = Date.now();
         ijk.start();
         this.startProgressTimer();
         this.listener.onStart();
@@ -171,8 +229,10 @@ export class PlayerAv {
     if (ijk) {
       console.info(`[PlayerAv] ijkplayer.pause()`);
       try {
+        this.userPaused = true;
         ijk.pause();
         this.stopProgressTimer();
+        this.resetProgressWatch(true);
         this.listener.onPause();
       } catch (err) {
         console.error(`[PlayerAv] ijk.pause 失败: ${JSON.stringify(err)}`);
@@ -188,6 +248,8 @@ export class PlayerAv {
     const targetMs = Math.max(0, Math.floor(timeSec * PlayerAv.MS_PER_SEC));
     const seq = ++this.seekGen;
     console.info(`[PlayerAv] ijkplayer.seekTo(${timeSec}s / ${targetMs}ms) seq=${seq}`);
+    this.resetProgressWatch(false);
+    this.lastProgressAdvanceAt = Date.now();
     try {
       ijk.seekTo(targetMs.toString());
       return seq;
@@ -204,6 +266,8 @@ export class PlayerAv {
     this.gen++;
     this.url = '';
     this.pendingUrl = '';
+    this.filterCleanUrl = '';
+    this.filterSummaryNotified = false;
     this.stopProgressTimer();
     await this.resetPlayer(true);
   }
@@ -223,6 +287,9 @@ export class PlayerAv {
           this.listener.onVideoSize(w, h);
         }
         this.listener.onPrepared(duration);
+        if (!this.filterFallbackTried && !this.filterSummaryNotified && this.filterCleanUrl.length > 0) {
+          void this.checkAdFilterSummary(gen, this.filterCleanUrl);
+        }
       }
     };
     ijk.setOnPreparedListener(onPrepared);
@@ -232,6 +299,7 @@ export class PlayerAv {
         if (gen !== this.gen || this.ijk !== ijk) return;
         console.info(`[PlayerAv] ijkplayer 播放完成`);
         this.stopProgressTimer();
+        this.resetProgressWatch(true);
         this.listener.onFinish();
       }
     };
@@ -242,6 +310,10 @@ export class PlayerAv {
         if (gen !== this.gen || this.ijk !== ijk) return;
         console.error(`[PlayerAv] ijkplayer onError: what=${what}, extra=${extra}`);
         this.stopProgressTimer();
+        this.resetProgressWatch(true);
+        if (this.tryAdFilterFallback()) {
+          return;
+        }
         this.listener.onError(`播放异常 (${what}, ${extra})`);
       }
     };
@@ -269,6 +341,8 @@ export class PlayerAv {
       onSeekComplete: () => {
         if (gen !== this.gen || this.ijk !== ijk) return;
         const curMs = ijk.getCurrentPosition();
+        this.lastProgressMs = curMs >= 0 ? curMs : -1;
+        this.lastProgressAdvanceAt = Date.now();
         const curSec = curMs > 0 ? curMs / PlayerAv.MS_PER_SEC : 0;
         this.listener.onSeeked(curSec, this.seekGen);
       }
@@ -279,23 +353,62 @@ export class PlayerAv {
       onInfo: (what: number, _extra: number) => {
         if (gen !== this.gen || this.ijk !== ijk) return;
         if (what === 701) {
-          this.listener.onStalled(true);
+          this.lastProgressAdvanceAt = Date.now();
+          this.emitStalled(true);
         } else if (what === 702 || what === 3) {
-          this.listener.onStalled(false);
+          // 重置卡顿计时；若后续进度仍未推进，轮询看门狗会再次切回 stalled
+          this.lastProgressAdvanceAt = Date.now();
+          this.emitStalled(false);
         }
       }
     };
     ijk.setOnInfoListener(onInfo);
+  }
 
-    ijk.setMessageListener();
+  private emitStalled(stalled: boolean): void {
+    if (this.stallEmitted === stalled) {
+      return;
+    }
+    this.stallEmitted = stalled;
+    this.listener.onStalled(stalled);
+  }
+
+  private resetProgressWatch(clearStall: boolean): void {
+    this.lastProgressMs = -1;
+    this.lastProgressAdvanceAt = 0;
+    if (clearStall) {
+      this.emitStalled(false);
+    }
   }
 
   private startProgressTimer(): void {
     this.stopProgressTimer();
     this.progressTimer = setInterval(() => {
       const ijk = this.ijk;
-      if (ijk && ijk.isPlaying()) {
-        const curMs = ijk.getCurrentPosition();
+      if (!ijk) {
+        return;
+      }
+      const now = Date.now();
+      const playing = ijk.isPlaying();
+      const curMs = ijk.getCurrentPosition();
+      const durMs = ijk.getDuration();
+      // 只要播放位置发生实际变化（含 seek 回退或 HLS discontinuity 时间戳重置），即视为正常推进
+      const advanced = playing && curMs >= 0 && (this.lastProgressMs < 0 ? curMs > 0 : curMs !== this.lastProgressMs);
+      if (advanced) {
+        this.lastProgressMs = curMs;
+        this.lastProgressAdvanceAt = now;
+        this.emitStalled(false);
+      } else if (!this.userPaused) {
+        const nearEof = durMs > 0 && curMs >= durMs - PlayerAv.EOF_STALL_GUARD_MS;
+        if (!nearEof) {
+          if (this.lastProgressAdvanceAt <= 0) {
+            this.lastProgressAdvanceAt = now;
+          } else if (now - this.lastProgressAdvanceAt >= PlayerAv.STALL_THRESHOLD_MS) {
+            this.emitStalled(true);
+          }
+        }
+      }
+      if (playing) {
         const curSec = curMs > 0 ? curMs / PlayerAv.MS_PER_SEC : 0;
         this.listener.onTime(curSec);
       }

@@ -11,10 +11,28 @@ export class AppSettingsManager {
   public static readonly KEY_PIP_AUTO_START: string = 'setting_pip_auto_start';
   public static readonly KEY_AUTO_PLAY_NEXT: string = 'setting_auto_play_next';
   public static readonly KEY_CLIPBOARD_SNIFFER: string = 'setting_clipboard_sniffer';
+  public static readonly KEY_AD_FILTER: string = 'setting_ad_filter_enabled';
+  public static readonly KEY_DANMAKU_OPACITY: string = 'setting_danmaku_opacity';
+  public static readonly KEY_DANMAKU_FONT_SIZE: string = 'setting_danmaku_font_size';
+  public static readonly KEY_DANMAKU_SPEED: string = 'setting_danmaku_speed';
+  public static readonly KEY_DANMAKU_AREA: string = 'setting_danmaku_area';
+  public static readonly KEY_DANMAKU_MODES: string = 'setting_danmaku_modes';
 
   public static readonly STORAGE_KEY_PIP_AUTO_START: string = 'SETTING_PIP_AUTO_START';
   public static readonly STORAGE_KEY_AUTO_PLAY_NEXT: string = 'SETTING_AUTO_PLAY_NEXT';
   public static readonly STORAGE_KEY_CLIPBOARD_SNIFFER: string = 'SETTING_CLIPBOARD_SNIFFER';
+  public static readonly STORAGE_KEY_AD_FILTER: string = 'SETTING_AD_FILTER';
+  public static readonly STORAGE_KEY_DANMAKU_OPACITY: string = 'SETTING_DANMAKU_OPACITY';
+  public static readonly STORAGE_KEY_DANMAKU_FONT_SIZE: string = 'SETTING_DANMAKU_FONT_SIZE';
+  public static readonly STORAGE_KEY_DANMAKU_SPEED: string = 'SETTING_DANMAKU_SPEED';
+  public static readonly STORAGE_KEY_DANMAKU_AREA: string = 'SETTING_DANMAKU_AREA';
+  public static readonly STORAGE_KEY_DANMAKU_MODES: string = 'SETTING_DANMAKU_MODES';
+
+  public static readonly DEFAULT_DANMAKU_OPACITY: number = 0.85;
+  public static readonly DEFAULT_DANMAKU_FONT_SIZE: number = 14;
+  public static readonly DEFAULT_DANMAKU_SPEED: number = 7.0;
+  public static readonly DEFAULT_DANMAKU_AREA: number = 0.55;
+  public static readonly DEFAULT_DANMAKU_MODES: number = 7;
 
   private constructor() {}
 
@@ -32,16 +50,34 @@ export class AppSettingsManager {
       const pipAuto = (await this.pref.get(AppSettingsManager.KEY_PIP_AUTO_START, true)) as boolean;
       const autoPlayNext = (await this.pref.get(AppSettingsManager.KEY_AUTO_PLAY_NEXT, true)) as boolean;
       const clipboardSniffer = (await this.pref.get(AppSettingsManager.KEY_CLIPBOARD_SNIFFER, true)) as boolean;
+      const adFilter = (await this.pref.get(AppSettingsManager.KEY_AD_FILTER, false)) as boolean;
+      const dmOpacity = (await this.pref.get(AppSettingsManager.KEY_DANMAKU_OPACITY, AppSettingsManager.DEFAULT_DANMAKU_OPACITY)) as number;
+      const dmFontSize = (await this.pref.get(AppSettingsManager.KEY_DANMAKU_FONT_SIZE, AppSettingsManager.DEFAULT_DANMAKU_FONT_SIZE)) as number;
+      const dmSpeed = (await this.pref.get(AppSettingsManager.KEY_DANMAKU_SPEED, AppSettingsManager.DEFAULT_DANMAKU_SPEED)) as number;
+      const dmArea = (await this.pref.get(AppSettingsManager.KEY_DANMAKU_AREA, AppSettingsManager.DEFAULT_DANMAKU_AREA)) as number;
+      const dmModes = (await this.pref.get(AppSettingsManager.KEY_DANMAKU_MODES, AppSettingsManager.DEFAULT_DANMAKU_MODES)) as number;
 
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_PIP_AUTO_START, pipAuto);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_AUTO_PLAY_NEXT, autoPlayNext);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_CLIPBOARD_SNIFFER, clipboardSniffer);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_AD_FILTER, adFilter);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_OPACITY, Math.min(1, Math.max(0.2, dmOpacity)));
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_FONT_SIZE, Math.min(20, Math.max(11, Math.round(dmFontSize))));
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_SPEED, dmSpeed > 0 ? dmSpeed : AppSettingsManager.DEFAULT_DANMAKU_SPEED);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_AREA, dmArea > 0 ? dmArea : AppSettingsManager.DEFAULT_DANMAKU_AREA);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_MODES, dmModes);
       console.info(`[AppSettingsManager] init loaded: pipAuto=${pipAuto}, autoNext=${autoPlayNext}, sniffer=${clipboardSniffer}`);
     } catch (err) {
       console.error('[AppSettingsManager] init failed:', JSON.stringify(err));
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_PIP_AUTO_START, true);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_AUTO_PLAY_NEXT, true);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_CLIPBOARD_SNIFFER, true);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_AD_FILTER, false);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_OPACITY, AppSettingsManager.DEFAULT_DANMAKU_OPACITY);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_FONT_SIZE, AppSettingsManager.DEFAULT_DANMAKU_FONT_SIZE);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_SPEED, AppSettingsManager.DEFAULT_DANMAKU_SPEED);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_AREA, AppSettingsManager.DEFAULT_DANMAKU_AREA);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_MODES, AppSettingsManager.DEFAULT_DANMAKU_MODES);
     }
   }
 
@@ -65,11 +101,55 @@ export class AppSettingsManager {
     }
   }
 
-  public async setClipboardSniffer(enabled: boolean): Promise<void> {
-    AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_CLIPBOARD_SNIFFER, enabled);
+  public async setAdFilter(enabled: boolean): Promise<void> {
+    AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_AD_FILTER, enabled);
     if (this.pref) {
       try {
-        await this.pref.put(AppSettingsManager.KEY_CLIPBOARD_SNIFFER, enabled);
+        await this.pref.put(AppSettingsManager.KEY_AD_FILTER, enabled);
+        await this.pref.flush();
+      } catch (_e) {}
+    }
+  }
+
+  public async setClipboardSniffer(enabled: boolean): Promise<void> {
+    await this.putSetting(AppSettingsManager.STORAGE_KEY_CLIPBOARD_SNIFFER, AppSettingsManager.KEY_CLIPBOARD_SNIFFER, enabled);
+  }
+
+  public async setDanmakuOpacity(opacity: number): Promise<void> {
+    const val = Math.round(Math.min(1, Math.max(0.2, opacity)) * 100) / 100;
+    await this.putSetting(AppSettingsManager.STORAGE_KEY_DANMAKU_OPACITY, AppSettingsManager.KEY_DANMAKU_OPACITY, val);
+  }
+
+  public async setDanmakuFontSize(size: number): Promise<void> {
+    const val = Math.min(20, Math.max(11, Math.round(size)));
+    await this.putSetting(AppSettingsManager.STORAGE_KEY_DANMAKU_FONT_SIZE, AppSettingsManager.KEY_DANMAKU_FONT_SIZE, val);
+  }
+
+  public async setDanmakuSpeed(speedSec: number): Promise<void> {
+    await this.putSetting(AppSettingsManager.STORAGE_KEY_DANMAKU_SPEED, AppSettingsManager.KEY_DANMAKU_SPEED, speedSec);
+  }
+
+  public async setDanmakuArea(areaRatio: number): Promise<void> {
+    await this.putSetting(AppSettingsManager.STORAGE_KEY_DANMAKU_AREA, AppSettingsManager.KEY_DANMAKU_AREA, areaRatio);
+  }
+
+  public async setDanmakuModes(modesMask: number): Promise<void> {
+    await this.putSetting(AppSettingsManager.STORAGE_KEY_DANMAKU_MODES, AppSettingsManager.KEY_DANMAKU_MODES, modesMask);
+  }
+
+  public async resetDanmakuConfig(): Promise<void> {
+    await this.setDanmakuOpacity(AppSettingsManager.DEFAULT_DANMAKU_OPACITY);
+    await this.setDanmakuFontSize(AppSettingsManager.DEFAULT_DANMAKU_FONT_SIZE);
+    await this.setDanmakuSpeed(AppSettingsManager.DEFAULT_DANMAKU_SPEED);
+    await this.setDanmakuArea(AppSettingsManager.DEFAULT_DANMAKU_AREA);
+    await this.setDanmakuModes(AppSettingsManager.DEFAULT_DANMAKU_MODES);
+  }
+
+  private async putSetting(storageKey: string, prefKey: string, value: preferences.ValueType): Promise<void> {
+    AppStorage.setOrCreate(storageKey, value);
+    if (this.pref) {
+      try {
+        await this.pref.put(prefKey, value);
         await this.pref.flush();
       } catch (_e) {}
     }

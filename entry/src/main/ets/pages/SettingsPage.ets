@@ -13,6 +13,7 @@ struct SettingsPage {
   @StorageLink('SETTING_PIP_AUTO_START') private pipAutoStart: boolean = true;
   @StorageLink('SETTING_AUTO_PLAY_NEXT') private autoPlayNext: boolean = true;
   @StorageLink('SETTING_CLIPBOARD_SNIFFER') private clipboardSniffer: boolean = true;
+  @StorageLink('SETTING_AD_FILTER') private adFilterEnabled: boolean = false;
   @State private cacheSize: string = '0.0 MB';
   @State private topInset: number = 0;
   @State private bottomInset: number = 16;
@@ -162,6 +163,33 @@ struct SettingsPage {
                   .switchPointColor(Color.White)
                   .onChange((isOn: boolean) => {
                     AppSettingsManager.getInstance().setAutoPlayNext(isOn);
+                  })
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+              .alignItems(VerticalAlign.Center)
+
+              this.cardDivider()
+
+              Row() {
+                Column({ space: 4 }) {
+                  Text('广告过滤')
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(AppTheme.TEXT_PRIMARY)
+                  Text('播放时跳过 M3U8 插播广告，直播不生效')
+                    .fontSize(12)
+                    .fontColor(AppTheme.TEXT_MUTED)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                .margin({ right: 12 })
+
+                Toggle({ type: ToggleType.Switch, isOn: this.adFilterEnabled })
+                  .selectedColor(AppTheme.ACCENT)
+                  .switchPointColor(Color.White)
+                  .onChange((isOn: boolean) => {
+                    AppSettingsManager.getInstance().setAdFilter(isOn);
                   })
               }
               .width('100%')

@@ -34,8 +34,8 @@ export interface DanmakuStatus {
   tone: string;
 }
 
-/** 没有任何弹幕时沿用的占位文字 */
-export const DEFAULT_DANMAKU_PLACEHOLDER: string = '发个友善的弹幕见证当下';
+/** 没有任何弹幕时沿用的客观状态文字 */
+export const DEFAULT_DANMAKU_PLACEHOLDER: string = '暂无弹幕';
 
 /** 将弹幕条数压缩为紧凑上标文案（向下保留 1 位小数，千用 k/k+、万用 w/w+） */
 export function formatCompactDanmakuCount(total: number): string {
@@ -164,7 +164,7 @@ export function buildDanmakuErrorMeta(
 
 /** 弹幕列表装载完成后的状态。total 是本站和全网合计条数 */
 export function danmakuLoadedStatus(total: number, meta: DanmakuMeta | null): DanmakuStatus {
-  const say = total > 0 ? `共 ${total} 条弹幕，说点什么吧` : DEFAULT_DANMAKU_PLACEHOLDER;
+  const say = total > 0 ? `共 ${total} 条弹幕` : DEFAULT_DANMAKU_PLACEHOLDER;
   const networkStatus = meta ? meta.networkStatus : '';
   if (meta && networkStatus === 'ok') {
     const matched = meta.matchedAnime ? ` · ${meta.matchedAnime}` : '';
@@ -192,7 +192,7 @@ export function danmakuLoadedStatus(total: number, meta: DanmakuMeta | null): Da
     return {
       placeholder: total > 0
         ? `共 ${total} 条弹幕，未找到全网弹幕`
-        : (hasCandidates ? '未匹配到全网弹幕' : '未找到全网弹幕，说点什么吧'),
+        : (hasCandidates ? '未匹配到全网弹幕' : '未找到全网弹幕'),
       title: `${total > 0 ? `已加载 ${total} 条弹幕，` : ''}未找到全网弹幕${reason}`,
       shortLabel: total > 0 ? formatCompactDanmakuCount(total) : '未匹配',
       total: total,
