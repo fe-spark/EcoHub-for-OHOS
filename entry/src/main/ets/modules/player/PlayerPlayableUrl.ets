@@ -9,6 +9,11 @@ import { ServerCompat } from '../../services/ServerCompat';
  * 收成播放器能直接打开的媒体地址。
  * 这个源的主列表把 BANDWIDTH 写成 128，鸿蒙会拒掉唯一一路，或按错误的 RESOLUTION 排画面。
  */
+export interface AdFilterRemovedInfo {
+  removedCount: number;
+  removedDuration: number;
+}
+
 export class PlayerPlayableUrl {
   private static readonly FETCH_MS: number = 1500;
 
@@ -293,5 +298,115 @@ export class PlayerPlayableUrl {
       query += `&key=${encodeURIComponent(provideKey)}`;
     }
     return `${apiBase}/hls/clean?${query}`;
+  }
+
+  static parseAdFilterRemovedHeader(raw?: string): AdFilterRemovedInfo | undefined {
+    if (!raw) {
+      return undefined;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    const parts = trimmed.split(',');
+    const count = Number.parseInt(parts[0].trim(), 10);
+    const dur = parts.length > 1 ? Number.parseFloat(parts[1].trim()) : 0;
+    if (!Number.isFinite(count) || count <= 0) {
+      return undefined;
+    }
+    return {
+      removedCount: count,
+      removedDuration: Number.isFinite(dur) && dur > 0 ? dur : 0,
+    };
+  }
+
+  static formatAdFilterSummary(info: AdFilterRemovedInfo): string {
+    const sec = Math.max(1, Math.round(info.removedDuration));
+    return `已跳过 ${info.removedCount} 段插播广告 · 约 ${sec} 秒`;
+  }
+
+  private static headerValue(header: Object | undefined, targetKey: string): string | undefined {
+    if (!header) {
+      return undefined;
+    }
+    const rec = header as Record<string, Object>;
+    const lowerTarget = targetKey.toLowerCase();
+    const keys = Object.keys(rec);
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() === lowerTarget) {
+        const val = rec[keys[i]];
+        if (typeof val === 'string') {
+          return val;
+        }
+        if (Array.isArray(val) && val.length > 0 && typeof val[0] === 'string') {
+          return val[0];
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private static extractChildCleanUrl(masterContent: string, masterUrl: string): string | undefined {
+    if (masterContent.indexOf('#EXT-X-STREAM-INF') < 0) {
+      return undefined;
+    }
+    const lines = masterContent.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (line.length === 0 || line.startsWith('#') || line.indexOf('/hls/clean') < 0) {
+        continue;
+      }
+      if (line.startsWith('http://') || line.startsWith('https://')) {
+        return line;
+      }
+      const proto = masterUrl.indexOf('://');
+      const hostStart = proto >= 0 ? proto + 3 : 0;
+      const pathStart = masterUrl.indexOf('/', hostStart);
+      if (line.startsWith('/')) {
+        const origin = pathStart >= 0 ? masterUrl.substring(0, pathStart) : masterUrl;
+        return `${origin}${line}`;
+      }
+      return PlayerPlayableUrl.resolve(masterUrl, line);
+    }
+    return undefined;
+  }
+
+  static async fetchAdFilterSummary(cleanUrl: string): Promise<AdFilterRemovedInfo | undefined> {
+    let current = cleanUrl;
+    for (let hop = 0; hop < 2; hop++) {
+      const client = http.createHttp();
+      try {
+        const res = await client.request(current, {
+          method: http.RequestMethod.GET,
+          expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 2500,
+          readTimeout: 2500,
+          header: {
+            'User-Agent': 'EcoHub-OHOS',
+            'Accept': '*/*',
+          }
+        });
+        if (res.responseCode !== 200) {
+          return undefined;
+        }
+        const info = PlayerPlayableUrl.parseAdFilterRemovedHeader(
+          PlayerPlayableUrl.headerValue(res.header, 'x-adfilter-removed')
+        );
+        if (info) {
+          return info;
+        }
+        const body = typeof res.result === 'string' ? res.result : '';
+        const child = PlayerPlayableUrl.extractChildCleanUrl(body, current);
+        if (!child || child === current) {
+          return undefined;
+        }
+        current = child;
+      } catch (_err) {
+        return undefined;
+      } finally {
+        client.destroy();
+      }
+    }
+    return undefined;
   }
 }

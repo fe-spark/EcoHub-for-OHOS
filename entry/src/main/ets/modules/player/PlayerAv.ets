@@ -20,6 +20,7 @@ export class PlayerAvListener {
   onFinish: () => void = () => {};
   onError: (detail?: string) => void = (_detail?: string) => {};
   onAdFilterFallback: () => void = () => {};
+  onAdFiltered: (message: string) => void = (_message: string) => {};
   onSeeked: (timeSec: number, seq: number) => void = (_timeSec: number, _seq: number) => {};
   onBuffer: (buffered: number) => void = (_buffered: number) => {};
   onStalled: (stalled: boolean) => void = (_stalled: boolean) => {};
@@ -47,7 +48,9 @@ export class PlayerAv {
   private pendingUrl: string = '';
   private pendingGen: number = 0;
   private filteredOrigin: string = '';
+  private filterCleanUrl: string = '';
   private filterFallbackTried: boolean = false;
+  private filterSummaryNotified: boolean = false;
   private userPaused: boolean = false;
   private lastProgressMs: number = -1;
   private lastProgressAdvanceAt: number = 0;
@@ -95,6 +98,8 @@ export class PlayerAv {
       this.filterFallbackTried = false;
       this.filteredOrigin = '';
     }
+    this.filterCleanUrl = '';
+    this.filterSummaryNotified = false;
     console.info(`[PlayerAv] ijkplayer 开始打开: ${url}`);
     this.stopProgressTimer();
     this.pendingUrl = '';
@@ -115,6 +120,7 @@ export class PlayerAv {
     const wrapped = PlayerPlayableUrl.wrapAdFilterUrl(playable, allowAdFilter);
     if (wrapped !== playable) {
       this.filteredOrigin = playable;
+      this.filterCleanUrl = wrapped;
       playable = wrapped;
     }
     this.url = playable;
@@ -181,10 +187,24 @@ export class PlayerAv {
     }
     const origin = this.filteredOrigin;
     this.filteredOrigin = '';
+    this.filterCleanUrl = '';
     this.filterFallbackTried = true;
+    this.filterSummaryNotified = true;
     this.listener.onAdFilterFallback();
     this.open(origin, false);
     return true;
+  }
+
+  private async checkAdFilterSummary(gen: number, cleanUrl: string): Promise<void> {
+    if (!cleanUrl || gen !== this.gen || this.filterFallbackTried || this.filterSummaryNotified) {
+      return;
+    }
+    const info = await PlayerPlayableUrl.fetchAdFilterSummary(cleanUrl);
+    if (!info || gen !== this.gen || this.filterFallbackTried || this.filterSummaryNotified) {
+      return;
+    }
+    this.filterSummaryNotified = true;
+    this.listener.onAdFiltered(PlayerPlayableUrl.formatAdFilterSummary(info));
   }
 
   play(): void {
@@ -246,6 +266,8 @@ export class PlayerAv {
     this.gen++;
     this.url = '';
     this.pendingUrl = '';
+    this.filterCleanUrl = '';
+    this.filterSummaryNotified = false;
     this.stopProgressTimer();
     await this.resetPlayer(true);
   }
@@ -265,6 +287,9 @@ export class PlayerAv {
           this.listener.onVideoSize(w, h);
         }
         this.listener.onPrepared(duration);
+        if (!this.filterFallbackTried && !this.filterSummaryNotified && this.filterCleanUrl.length > 0) {
+          void this.checkAdFilterSummary(gen, this.filterCleanUrl);
+        }
       }
     };
     ijk.setOnPreparedListener(onPrepared);

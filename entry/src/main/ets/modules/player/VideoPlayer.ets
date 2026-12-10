@@ -228,6 +228,9 @@ export struct VideoPlayer {
       this.resetForAdFilterReload();
       AppToast.show('广告过滤异常，已自动切回原流');
     };
+    l.onAdFiltered = (message: string) => {
+      AppToast.show(message);
+    };
     l.onSeeked = (t, s) => { if (this.observer) this.observer.handleSeeked(t, s); };
     l.onVideoSize = (w, h) => {
       this.pipCoord.updateSize(w, h);
