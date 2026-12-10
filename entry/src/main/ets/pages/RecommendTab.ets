@@ -229,7 +229,7 @@ export struct RecommendTab {
   }
 
   private handleTouch(event: TouchEvent): void {
-    if (this.refreshing || this.fetchLock || this.errorText) return;
+    if (this.refreshing || this.fetchLock || this.loading || this.errorText) return;
     if (event.type === TouchType.Down) {
       this.touchStartY = event.touches[0].y;
       this.touchStartX = event.touches[0].x;
@@ -438,11 +438,13 @@ export struct RecommendTab {
       }
 
       // 2. 状态栏安全区悬浮刷新指示器（位于内容之上，Header 之下）
-      FloatingRefreshIndicator({
-        pullDistance: this.pullDistance,
-        refreshing: this.refreshing,
-        topOffset: this.topInset + 48
-      })
+      if (!this.loading) {
+        FloatingRefreshIndicator({
+          pullDistance: this.pullDistance,
+          refreshing: this.refreshing,
+          topOffset: this.topInset + 48
+        })
+      }
 
       // 3. 连续 60fps 渐变 Header（位于顶层，背景随滚动深度无缝过渡 0.0 -> 1.0）
       this.headerRow()

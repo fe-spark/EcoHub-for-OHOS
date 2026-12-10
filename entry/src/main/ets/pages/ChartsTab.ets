@@ -159,7 +159,7 @@ export struct ChartsTab {
   }
 
   private handleTouch(event: TouchEvent): void {
-    if (this.refreshing || this.fetchLock || this.errorText) {
+    if (this.refreshing || this.fetchLock || this.loading || this.errorText) {
       return;
     }
     if (event.type === TouchType.Down) {
@@ -375,11 +375,13 @@ export struct ChartsTab {
         .height('100%')
       }
 
-      FloatingRefreshIndicator({
-        pullDistance: this.pullDistance,
-        refreshing: this.refreshing,
-        topOffset: this.getHeaderHeight() + 8
-      })
+      if (!this.loading) {
+        FloatingRefreshIndicator({
+          pullDistance: this.pullDistance,
+          refreshing: this.refreshing,
+          topOffset: this.getHeaderHeight() + 8
+        })
+      }
 
       this.headerView()
     }

@@ -77,6 +77,7 @@ struct PlayPage {
   private persistEnabled: boolean = true;
   private lastCurrentTime: number = 0;
   private lastDuration: number = 0;
+  private reportedPlaySources: Set<string> = new Set();
 
   private applyWindowBar(): void {
     WindowBar.apply(this.getUIContext().getHostContext() as common.UIAbilityContext,
@@ -203,17 +204,20 @@ struct PlayPage {
         return;
       }
       const detail = info.detail;
-      if (firstOpen) {
-        HttpClient.getInstance().trackView(
-          'play',
-          this.filmId,
-          'PlayPage',
-          '',
-          detail.descriptor?.cName || '',
-          detail.name || '',
-          sourceId || info.currentPlayFrom
-        );
+      const resolvedPlayingId = info.currentPlayFrom || (detail.list.length > 0 ? detail.list[0].id : sourceId);
+      let resolvedSource: PlaySource | null = null;
+      for (let i = 0; i < detail.list.length; i++) {
+        if (detail.list[i].id === resolvedPlayingId) {
+          resolvedSource = detail.list[i];
+          break;
+        }
       }
+      this.trackPlaySource(
+        resolvedPlayingId,
+        resolvedSource,
+        detail.descriptor?.cName || '',
+        detail.name || ''
+      );
       this.name = detail.name;
       this.picture = detail.picture;
       this.descriptor = detail.descriptor;
@@ -268,11 +272,38 @@ struct PlayPage {
     return this.sources.length > 0 ? this.sources[0] : null;
   }
 
+  private trackPlaySource(
+    targetSourceId: string,
+    source: PlaySource | null = null,
+    cName: string = '',
+    filmName: string = ''
+  ): void {
+    const resolvedId = (targetSourceId || '').trim();
+    if (!this.filmId || !resolvedId) return;
+    const resolvedSource = source || this.findSource(resolvedId);
+    const collectSource = resolvedSource && resolvedSource.sourceId && resolvedSource.sourceId.trim().length > 0
+      ? resolvedSource.sourceId.trim()
+      : resolvedId;
+    const dedupKey = `${this.filmId}:${collectSource}`;
+    if (this.reportedPlaySources.has(dedupKey)) return;
+    this.reportedPlaySources.add(dedupKey);
+    HttpClient.getInstance().trackView(
+      'play',
+      this.filmId,
+      'PlayPage',
+      '',
+      cName || this.descriptor?.cName || '',
+      filmName || this.name || '',
+      collectSource
+    );
+  }
+
   private selectEpisode(sourceId: string, index: number): void {
     const source = this.findSource(sourceId);
     if (!source || index < 0 || index >= source.linkList.length) return;
     this.closeDanmakuSheet();
     const episode: MovieUrlInfo = source.linkList[index];
+    const sourceChanged = this.playingSourceId !== sourceId;
     this.playingSourceId = sourceId;
     this.viewingSourceId = sourceId;
     this.episodeIndex = index;
@@ -284,6 +315,9 @@ struct PlayPage {
     this.playToken += 1;
     this.playTitle = `${this.name} · ${episode.episode}`;
     this.sourceName = source.name;
+    if (sourceChanged) {
+      this.trackPlaySource(sourceId, source);
+    }
     this.persistHistory(0, 0);
   }
 
@@ -338,6 +372,7 @@ struct PlayPage {
     this.closeDanmakuSheet();
     this.resetDanmakuState();
     this.playReady = false;
+    this.reportedPlaySources.clear();
     this.filmId = id;
     this.name = '';
     this.sources = [];
