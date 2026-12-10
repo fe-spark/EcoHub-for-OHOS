@@ -67,6 +67,7 @@ export struct CategoryFilterPane {
   private tabsCollapsed: boolean = false;
   private lastCollapseAt: number = 0;
   private activeSyncTimer: number = -1;
+  private refreshResetTimer: number = -1;
 
   private gridCols(): number { return Breakpoint.gridCols(this.widthBp, this.windowWidth); }
 
@@ -82,6 +83,10 @@ export struct CategoryFilterPane {
     if (this.activeSyncTimer !== -1) {
       clearTimeout(this.activeSyncTimer);
       this.activeSyncTimer = -1;
+    }
+    if (this.refreshResetTimer !== -1) {
+      clearTimeout(this.refreshResetTimer);
+      this.refreshResetTimer = -1;
     }
     SourceGuard.offReconnect(this.reconnectCb);
   }
@@ -193,6 +198,7 @@ export struct CategoryFilterPane {
       this.setSelected('Sort', this.initialSort);
     }
     if (resetMeta) {
+      this.resetPullState();
       this.filterResult = null;
       this.films = [];
       this.total = 0;
@@ -245,10 +251,20 @@ export struct CategoryFilterPane {
     }
   }
 
+  private resetPullState(): void {
+    if (this.refreshResetTimer !== -1) {
+      clearTimeout(this.refreshResetTimer);
+      this.refreshResetTimer = -1;
+    }
+    this.isPulling = false;
+    this.refreshing = false;
+    this.pullDistance = 0;
+  }
+
   private async loadData(reset: boolean, fromPull: boolean = false): Promise<void> {
     if (!this.pid) {
       this.errorText = '缺少分类信息';
-      this.loading = false; this.listLoading = false; this.refreshing = false; this.pullDistance = 0;
+      this.loading = false; this.listLoading = false; this.resetPullState();
       return;
     }
     const page = reset ? 1 : this.current + 1;
@@ -258,10 +274,13 @@ export struct CategoryFilterPane {
     if (reset) {
       if (fromPull) {
         this.listLoading = false;
-      } else if (FilterQueryHelper.filterKeys(this.searchMeta()).length === 0) {
-        this.films = []; this.loading = true; this.listLoading = false; this.errorText = '';
       } else {
-        this.listLoading = true; this.loading = false; this.errorText = '';
+        this.resetPullState();
+        if (FilterQueryHelper.filterKeys(this.searchMeta()).length === 0) {
+          this.films = []; this.loading = true; this.listLoading = false; this.errorText = '';
+        } else {
+          this.listLoading = true; this.loading = false; this.errorText = '';
+        }
       }
     } else {
       this.loadingMore = true;
@@ -281,8 +300,17 @@ export struct CategoryFilterPane {
     } finally {
       if (seq === this.loadSeq && !this.destroyed) {
         this.fetchLock = false; this.loading = false; this.listLoading = false; this.loadingMore = false;
-        this.getUIContext()?.animateTo({ duration: 240, curve: Curve.EaseIn }, () => { this.pullDistance = 0; });
-        setTimeout(() => { if (!this.destroyed) { this.refreshing = false; } }, 240);
+        if (this.refreshResetTimer !== -1) {
+          clearTimeout(this.refreshResetTimer);
+          this.refreshResetTimer = -1;
+        }
+        if (this.pullDistance > 0 || this.refreshing) {
+          this.getUIContext()?.animateTo({ duration: 240, curve: Curve.EaseIn }, () => { this.pullDistance = 0; });
+          this.refreshResetTimer = setTimeout(() => {
+            this.refreshResetTimer = -1;
+            if (!this.destroyed) { this.refreshing = false; }
+          }, 240);
+        }
         if (reset) { Promise.resolve().then(() => { this.syncScrollFromScroller(true); }); }
         if (fromPull && ok) { RefreshHint.succeed(); }
       }
@@ -302,7 +330,7 @@ export struct CategoryFilterPane {
   }
 
   private handleTouch(event: TouchEvent): void {
-    if (this.refreshing || this.fetchLock || this.loading || this.errorText) { return; }
+    if (this.refreshing || this.fetchLock || this.loading || this.listLoading || this.errorText) { return; }
     if (event.type === TouchType.Down) {
       this.touchStartY = event.touches[0].y; this.touchStartX = event.touches[0].x; this.isPulling = false;
     } else if (event.type === TouchType.Move) {
@@ -462,11 +490,13 @@ export struct CategoryFilterPane {
       .height('100%')
       .backgroundColor(AppTheme.BG)
 
-      FloatingRefreshIndicator({
-        pullDistance: this.pullDistance,
-        refreshing: this.refreshing,
-        topOffset: this.topHeaderHeight + 16
-      })
+      if (!this.loading && !this.listLoading) {
+        FloatingRefreshIndicator({
+          pullDistance: this.pullDistance,
+          refreshing: this.refreshing,
+          topOffset: this.topHeaderHeight + 16
+        })
+      }
 
       if (!this.loading) {
         ScrollFab({
