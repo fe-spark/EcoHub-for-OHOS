@@ -11,6 +11,7 @@ import {
   compactDanmakuReason,
   matchesDanmakuAnime
 } from './DanmakuStatus';
+import { DanmakuConfigPane } from './DanmakuConfigPane';
 
 export const APP_KEY_DANMAKU_STATE: string = 'CURRENT_DANMAKU_STATE';
 
@@ -43,6 +44,7 @@ export struct DanmakuCandidateSheet {
   @StorageLink('SAFE_INSET_TOP') private topInset: number = 0;
   @StorageLink('SAFE_INSET_BOTTOM') private bottomInset: number = 16;
   @State private submitting: boolean = false;
+  @State private activeTab: number = 0; // 0: 全网选片, 1: 显示设置
 
   private useWideLayout(): boolean {
     return this.isSplit || (this.windowWidth > this.windowHeight && this.windowHeight > 0);
@@ -273,13 +275,37 @@ export struct DanmakuCandidateSheet {
         })
       }
 
+      // 4. Tab 切换：全网选片 / 显示设置
+      Row({ space: 8 }) {
+        ForEach(['全网选片', '显示设置'], (title: string, idx: number) => {
+          Text(title)
+            .fontSize(13)
+            .fontWeight(this.activeTab === idx ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor(this.activeTab === idx ? '#FFFFFF' : AppTheme.TEXT_SECONDARY)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(34)
+            .backgroundColor(this.activeTab === idx ? AppTheme.ACCENT : AppTheme.BG_CARD)
+            .borderRadius(AppTheme.RADIUS_MD)
+            .border({
+              width: 0.5,
+              color: this.activeTab === idx ? AppTheme.ACCENT : AppTheme.BORDER
+            })
+            .onClick(() => { this.activeTab = idx; })
+        }, (title: string) => title)
+      }
+      .width('calc(100% - 28vp)')
+      .margin({ left: 14, right: 14, bottom: 10 })
+
       Row()
         .width('100%')
         .height(1)
         .backgroundColor(AppTheme.BORDER_SOLID)
 
-      // 4. 弹幕候选作品列表
-      if (this.candidates().length === 0) {
+      // 5. Tab 内容区
+      if (this.activeTab === 1) {
+        DanmakuConfigPane({ bottomInset: this.bottomInset })
+      } else if (this.candidates().length === 0) {
         Column({ space: 12 }) {
           Text(this.loadState.loading
             ? '正在加载弹幕…'

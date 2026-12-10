@@ -12,42 +12,55 @@ import {
   danmakuRequestFailedStatus
 } from './DanmakuStatus';
 import { ServerCompat } from '../../services/ServerCompat';
+import { AppSettingsManager } from '../../services/AppSettingsManager';
+import {
+  DanmakuParallaxTarget,
+  createDanmakuSprite,
+  danmakuDepthAlpha,
+  danmakuDepthLayer,
+  danmakuFontScale,
+  danmakuLayerRank,
+  drawDanmakuBorder,
+  findParallaxScrollY,
+  parallaxSpeedFactor
+} from './DanmakuParallax';
 
-export class ActiveDanmaku {
+export class ActiveDanmaku implements DanmakuParallaxTarget {
   text: string = '';
   color: string = '#FFFFFF';
   shadow: string = 'rgba(0, 0, 0, 0.75)';
   border: boolean = false; // 高亮弹幕：加粗 + 圆角边框
   mode: number = 0; // 0: 滚动, 1: 顶部固定, 2: 底部固定
   time: number = 0; // 秒
-  lane: number = 0; // 滚动：layer * 100 + row；固定：固定行序号
-  row: number = 0; // 在统一行网格里的起始行
-  rowSpan: number = 1; // 占几行（错开半行的第 1 层跨两行）
+  lane: number = 0; // 滚动：视差层号；固定：固定行序号
+  layer: number = 1; // 视差景深层 0..3
+  row: number = 0; // 固定弹幕行序号
+  rowSpan: number = 1;
+  fontSize: number = 14; // vp
+  alpha: number = 1.0; // 近实远虚透明度
+  rank: number = 0; // 绘制层序：白色(0) < 彩色(1) < 高亮框(2)
   width: number = 0; // vp
   height: number = 18; // vp
   x: number = 0; // vp
   y: number = 0; // vp
   speed: number = 0; // vp / 秒
   remainSec: number = 0;
+  sprite: ImageBitmap | null = null;
+  spritePad: number = 0;
+  spriteW: number = 0;
+  spriteH: number = 0;
 }
 
 class LanePick {
   lane: number = -1;
   row: number = 0;
-  rowSpan: number = 1;
   y: number = 0;
 }
 
 /**
- * 弹幕渲染层，与 Android(Flutter) 端 `player_danmaku_layer.dart` 保持同一套排版模型：
- * - 安全区内的可用高度切成统一行网格，行高由实测文字高度 + 阴影 + 高亮边框留白 + 行间隙算出，
- *   保证相邻两行文字上下不重叠。
- * - 滚动弹幕使用上方 scrollAreaRatio 比例的行；第 0 层满了（仅全屏级别的大播放器）再用错开半行的第 1 层，
- *   第 1 层与它跨的两行做横向区间碰撞检测，绝不压在已用的相邻行上；仍满则排队，
- *   最多等待 MAX_WAIT_SEC 秒，等不到才丢弃（不再一满就丢）。
- * - 顶部固定弹幕从第 0 行往下、底部固定弹幕从最后一行往上各自占行，居中停留 FIXED_DURATION 秒；
- *   被固定弹幕占住的行，新的滚动弹幕会避开。
- * - 每条弹幕使用自身颜色；border 为 true 的高亮弹幕加粗并绘制圆角边框。
+ * 弹幕渲染层，与 Web 端 `danmakuParallax.ts` / Android `player_danmaku_layer.dart` 对齐：
+ * - 四档错落字号 + 近快远慢视差速度 + 近实远虚透明层次 + 垂直错位
+ * - 同视差层内防重叠与防追尾，跨层自由交错并按景深绘制排序（保密度且有层次）
  */
 @Component
 export struct PlayerDanmakuLayer {
@@ -55,8 +68,7 @@ export struct PlayerDanmakuLayer {
   private static readonly SHADOW_EXTENT: number = 2; // 阴影偏移 1 + 模糊 2，上下各溢出约 2vp
   private static readonly BORDER_EXTENT: number = 2; // 高亮圆角框比文字上下各多出 2vp
   private static readonly ROW_GAP: number = 2; // 相邻两行之间额外留白
-  private static readonly OFFSET_LAYER_MIN_ROWS: number = 10; // 行数不足时（小窗/竖屏）禁用错开半行的第 1 层
-  private static readonly SCROLL_DURATION: number = 7.0; // 滚动横屏时间 7 秒
+  private static readonly SCROLL_DURATION: number = 7.0; // 滚动横屏基准时间 7 秒
   private static readonly FIXED_DURATION: number = 4.0; // 固定弹幕停留 4 秒
   private static readonly LANE_GAP: number = 20; // 同一行前后两条弹幕最小间距 vp
   private static readonly MAX_WAIT_SEC: number = 2.0; // 行满时最多排队等待的视频时长
@@ -81,6 +93,13 @@ export struct PlayerDanmakuLayer {
   /** 完整弹幕状态快照变化（包含服务端 meta、候选列表及手动选片标记） */
   onLoadState?: (state: DanmakuLoadState) => void;
 
+  @StorageLink('SETTING_DANMAKU_OPACITY') @Watch('onOpacityConfigChange') private cfgOpacity: number = AppSettingsManager.DEFAULT_DANMAKU_OPACITY;
+  @StorageLink('SETTING_DANMAKU_FONT_SIZE') @Watch('onFontSizeConfigChange') private cfgFontSize: number = AppSettingsManager.DEFAULT_DANMAKU_FONT_SIZE;
+  @StorageLink('SETTING_DANMAKU_SPEED') @Watch('onSpeedConfigChange') private cfgSpeedSec: number = AppSettingsManager.DEFAULT_DANMAKU_SPEED;
+  @StorageLink('SETTING_DANMAKU_AREA') @Watch('onLayoutChange') private cfgAreaRatio: number = AppSettingsManager.DEFAULT_DANMAKU_AREA;
+  @StorageLink('SETTING_DANMAKU_MODES') @Watch('onModesConfigChange') private cfgModesMask: number = AppSettingsManager.DEFAULT_DANMAKU_MODES;
+  private lastSpeedSec: number = AppSettingsManager.DEFAULT_DANMAKU_SPEED;
+
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private context: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private isCanvasReady: boolean = false;
@@ -93,7 +112,7 @@ export struct PlayerDanmakuLayer {
   private activeList: ActiveDanmaku[] = [];
   private pending: DanmakuComment[] = [];
   private tickSpawned: number = 0; // 本帧已上屏条数
-  private tickFull: boolean[] = [false, false, false]; // 本帧滚动 / 顶部 / 底部是否已排不下
+  private tickFull: boolean[] = [false, false, false, false, false, false]; // 0..3 滚动视差层, 4 顶, 5 底
   private nextIndex: number = 0;
   private currentVideoTime: number = 0;
   private loadKey: string = '';
@@ -115,10 +134,26 @@ export struct PlayerDanmakuLayer {
   aboutToDisappear(): void {
     this.gen++;
     this.stopAnimator();
-    this.activeList = [];
+    this.retireAllActive();
     this.pending = [];
     this.allComments = [];
     this.isCanvasReady = false;
+  }
+
+  private retireSprite(item: ActiveDanmaku): void {
+    if (item.sprite) {
+      try {
+        item.sprite.close();
+      } catch (_e) {}
+      item.sprite = null;
+    }
+  }
+
+  private retireAllActive(): void {
+    for (let i = 0; i < this.activeList.length; i++) {
+      this.retireSprite(this.activeList[i]);
+    }
+    this.activeList = [];
   }
 
   private onVisibleChange(): void {
@@ -192,12 +227,54 @@ export struct PlayerDanmakuLayer {
     return Math.max(1, Math.floor(usable / this.rowHeight()));
   }
 
-  /** 滚动弹幕显示区域：横屏上方约一半，竖屏小窗约 3/4（小窗行数本来就少） */
+  private baseFontSize(): number {
+    return this.cfgFontSize >= 11 && this.cfgFontSize <= 20 ? this.cfgFontSize : PlayerDanmakuLayer.FONT_SIZE_VP;
+  }
+
+  private scrollDurationSec(): number {
+    return this.cfgSpeedSec > 0 ? this.cfgSpeedSec : PlayerDanmakuLayer.SCROLL_DURATION;
+  }
+
+  private isModeAllowed(mode: number): boolean {
+    return (this.cfgModesMask & (1 << mode)) !== 0;
+  }
+
+  private onFontSizeConfigChange(): void {
+    this.textHeightCache = 0;
+    this.rowHeightCache = 0;
+    this.onLayoutChange();
+  }
+
+  private onSpeedConfigChange(): void {
+    const nextSec = this.scrollDurationSec();
+    const prevSec = this.lastSpeedSec > 0 ? this.lastSpeedSec : nextSec;
+    this.lastSpeedSec = nextSec;
+    if (Math.abs(nextSec - prevSec) > 0.01) {
+      const ratio = prevSec / nextSec;
+      for (let i = 0; i < this.activeList.length; i++) {
+        const item = this.activeList[i];
+        if (item.mode === 0 && item.speed > 0) {
+          item.speed *= ratio;
+          item.remainSec /= ratio;
+        }
+      }
+    }
+  }
+
+  private onModesConfigChange(): void {
+    this.renderDanmaku();
+  }
+
+  private onOpacityConfigChange(): void {
+    this.renderDanmaku();
+  }
+
+  /** 滚动弹幕显示区域按用户配置比例（1/4 / 半屏 / 3/4 / 满屏） */
   private scrollRows(): number {
     const total = this.totalRows();
-    const ratio = this.isLandscapeView() ? 0.55 : 0.75;
+    const ratio = this.cfgAreaRatio > 0 ? this.cfgAreaRatio : (this.isLandscapeView() ? 0.55 : 0.75);
     const rows = Math.floor(total * ratio);
-    return Math.min(16, Math.max(Math.min(2, total), rows));
+    return Math.min(total, Math.max(Math.min(2, total), rows));
   }
 
   /** 顶部、底部固定弹幕各自最多占几行 */
@@ -213,15 +290,20 @@ export struct PlayerDanmakuLayer {
     return this.gridTop() + row * this.rowHeight();
   }
 
-  /** 单行文字实测高度（vp）：用中英混排样本、最粗字重测量，Canvas 未就绪时按字号 1.4 倍兜底 */
+  /** 滚动弹幕显示区域底边 */
+  private scrollMaxBottom(): number {
+    return this.gridTop() + this.scrollRows() * this.rowHeight();
+  }
+
   private textHeight(): number {
     if (this.textHeightCache > 0) {
       return this.textHeightCache;
     }
+    const baseSize = this.baseFontSize();
     let h = 0;
     if (this.isCanvasReady) {
       try {
-        this.context.font = this.fontFor(true);
+        this.context.font = this.fontFor(true, baseSize);
         const metrics = this.context.measureText('国Ag弹幕');
         if (metrics && metrics.height > 0) {
           h = metrics.height;
@@ -229,14 +311,17 @@ export struct PlayerDanmakuLayer {
       } catch (_e) {}
     }
     if (h <= 0) {
-      // 未就绪时不缓存，就绪后重新实测
-      return Math.ceil(PlayerDanmakuLayer.FONT_SIZE_VP * 1.4);
+      return Math.ceil(baseSize * 1.4);
     }
-    this.textHeightCache = Math.max(h, PlayerDanmakuLayer.FONT_SIZE_VP);
+    this.textHeightCache = Math.max(h, baseSize);
     return this.textHeightCache;
   }
 
-  /** 行高 = 文字高度 + 上下阴影/高亮框溢出 + 行间隙，保证相邻行文字不会上下重叠 */
+  private textHeightFor(fontSize: number): number {
+    return Math.ceil(this.textHeight() * (fontSize / this.baseFontSize()));
+  }
+
+  /** 行高 = 基准文字高度 + 上下阴影/高亮框溢出 + 行间隙 */
   private rowHeight(): number {
     if (this.rowHeightCache > 0) {
       return this.rowHeightCache;
@@ -247,34 +332,6 @@ export struct PlayerDanmakuLayer {
       this.rowHeightCache = h;
     }
     return h;
-  }
-
-  /** 错开半行的第 1 层只在大播放器（横屏且行数充足，即全屏级别）启用 */
-  private allowOffsetLayer(): boolean {
-    return this.isLandscapeView() && this.totalRows() >= PlayerDanmakuLayer.OFFSET_LAYER_MIN_ROWS;
-  }
-
-  /**
-   * 候选位置（起始行 row、跨 span 行、横向区间 [x, x+w]）是否与在屏滚动弹幕冲突。
-   * 所有滚动弹幕同速，相对位置恒定，只需比较当前横向区间。
-   */
-  private scrollBlocked(row: number, span: number, x: number, w: number): boolean {
-    for (let i = 0; i < this.activeList.length; i++) {
-      const act = this.activeList[i];
-      if (act.mode !== 0) {
-        continue;
-      }
-      const rowsIntersect = act.row < row + span && row < act.row + act.rowSpan;
-      if (!rowsIntersect) {
-        continue;
-      }
-      const separated = act.x + act.width + PlayerDanmakuLayer.LANE_GAP <= x ||
-        x + w + PlayerDanmakuLayer.LANE_GAP <= act.x;
-      if (!separated) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private static cleanTitle(raw: string): string {
@@ -328,7 +385,7 @@ export struct PlayerDanmakuLayer {
       this.lastMeta = null;
       this.lastHadSelection = false;
       this.allComments = [];
-      this.activeList = [];
+      this.retireAllActive();
       this.pending = [];
       this.nextIndex = 0;
       this.stopAnimator();
@@ -354,7 +411,7 @@ export struct PlayerDanmakuLayer {
     const token = ++this.gen;
 
     this.allComments = [];
-    this.activeList = [];
+    this.retireAllActive();
     this.pending = [];
     this.nextIndex = 0;
 
@@ -439,36 +496,33 @@ export struct PlayerDanmakuLayer {
 
   /**
    * Canvas 默认单位是 vp（measureText、坐标都是 vp），字号直接写 vp。
-   * 旧写法 `${vp2px(14)}px` 混用了 px 与 vp，与 measureText 的 vp 结果不一致，字号可能被放大导致行间上下重叠。
    */
-  private fontFor(bold: boolean): string {
-    return `${bold ? 800 : 600} ${PlayerDanmakuLayer.FONT_SIZE_VP}vp sans-serif`;
+  private fontFor(bold: boolean, fontSize: number = PlayerDanmakuLayer.FONT_SIZE_VP): string {
+    return `${bold ? 800 : 600} ${fontSize}vp sans-serif`;
   }
 
-  private measureText(text: string, bold: boolean): number {
+  private measureText(text: string, bold: boolean, fontSize: number = this.baseFontSize()): number {
     if (this.isCanvasReady) {
       try {
         this.context.textBaseline = 'top';
-        this.context.font = this.fontFor(bold);
+        this.context.font = this.fontFor(bold, fontSize);
         const metrics = this.context.measureText(text);
         if (metrics && metrics.width > 0) {
-          // 系统 Canvas measureText(text).width 本身即为视口逻辑尺度(vp)，切勿二次 px2vp 缩小
-          // 额外补充 6vp 规避加粗字形与特殊字符/Emoji渲染外溢
           return metrics.width + 6.0;
         }
       } catch (_e) {}
     }
-    // Canvas 未就绪时的保守兜底：中文按 16.5vp 计算，英文按 9.5vp 计算，确保不低估字长导致压车
+    const scale = fontSize / this.baseFontSize();
     let w = 0;
     for (let i = 0; i < text.length; i++) {
       const code = text.charCodeAt(i);
-      w += code > 255 ? 16.5 : 9.5;
+      w += (code > 255 ? 16.5 : 9.5) * scale;
     }
     return w + 6.0;
   }
 
   private handleSeek(seekTime: number): void {
-    this.activeList = [];
+    this.retireAllActive();
     this.pending = [];
 
     if (this.allComments.length === 0) {
@@ -493,8 +547,9 @@ export struct PlayerDanmakuLayer {
       return;
     }
 
-    // 回填最近 7 秒内本应在屏的弹幕（按已飞行时长摆位，排不下的直接跳过，不进队列）
-    const minTime = seekTime - PlayerDanmakuLayer.SCROLL_DURATION;
+    // 回填最近滚动窗口内本应在屏的弹幕（按已飞行时长摆位，排不下的直接跳过，不进队列）
+    const scrollDur = this.scrollDurationSec();
+    const minTime = seekTime - scrollDur;
     let startIdx = low - 1;
     while (startIdx >= 0 && this.allComments[startIdx].time >= minTime) {
       startIdx--;
@@ -508,11 +563,12 @@ export struct PlayerDanmakuLayer {
       }
       const c = this.allComments[i];
       const elapsed = seekTime - c.time;
-      if (elapsed < 0 || elapsed >= PlayerDanmakuLayer.SCROLL_DURATION) {
+      if (elapsed < 0 || elapsed >= scrollDur) {
         continue;
       }
       this.spawnSingleComment(c, elapsed);
     }
+    this.sortActiveList();
 
     this.renderDanmaku();
   }
@@ -523,7 +579,7 @@ export struct PlayerDanmakuLayer {
     }
     const maxActive = this.maxActive();
     this.tickSpawned = 0;
-    this.tickFull = [false, false, false];
+    this.tickFull = [false, false, false, false, false, false];
 
     // 1. 先处理排队中的弹幕（先来先上），超过等待上限的丢弃
     if (this.pending.length > 0) {
@@ -557,16 +613,43 @@ export struct PlayerDanmakuLayer {
         this.enqueue(c);
       }
     }
+    if (this.tickSpawned > 0) {
+      this.sortActiveList();
+    }
+  }
+
+  private sortActiveList(): void {
+    if (this.activeList.length > 1) {
+      this.activeList.sort((a: ActiveDanmaku, b: ActiveDanmaku) => {
+        if (a.rank !== b.rank) {
+          return a.rank - b.rank;
+        }
+        return a.fontSize - b.fontSize;
+      });
+    }
   }
 
   private static modeOf(c: DanmakuComment): number {
     return c.mode === 1 ? 1 : (c.mode === 2 ? 2 : 0);
   }
 
-  /** 尝试立即上屏；本帧某类弹幕（滚动 / 顶部 / 底部）已经排不下时，同类后续弹幕直接留在队列，不再逐条重试 */
+  private static bucketOf(c: DanmakuComment): number {
+    const mode = PlayerDanmakuLayer.modeOf(c);
+    if (mode !== 0) {
+      return 3 + mode;
+    }
+    const scale = c.border === true ? 1.0 : danmakuFontScale(c.text);
+    return danmakuDepthLayer(scale);
+  }
+
+  /** 尝试立即上屏；某视差层或固定轨本帧已满时跳过同桶重试；被屏蔽类型直接跳过 */
   private trySpawn(c: DanmakuComment, elapsed: number, maxActive: number): boolean {
     const mode = PlayerDanmakuLayer.modeOf(c);
-    if (this.tickFull[mode] || this.tickSpawned >= PlayerDanmakuLayer.MAX_SPAWN_PER_TICK ||
+    if (!this.isModeAllowed(mode)) {
+      return true;
+    }
+    const bucket = PlayerDanmakuLayer.bucketOf(c);
+    if (this.tickFull[bucket] || this.tickSpawned >= PlayerDanmakuLayer.MAX_SPAWN_PER_TICK ||
       this.activeList.length >= maxActive) {
       return false;
     }
@@ -574,7 +657,7 @@ export struct PlayerDanmakuLayer {
       this.tickSpawned++;
       return true;
     }
-    this.tickFull[mode] = true;
+    this.tickFull[bucket] = true;
     return false;
   }
 
@@ -587,53 +670,9 @@ export struct PlayerDanmakuLayer {
 
   private getScrollSpeed(): number {
     const safeW = this.safeRight() - this.safeLeft();
-    // 恒定流速：同一视口下所有滚动弹幕速度一致，两车间距恒定不变，杜绝长短文本速度差异引发的追尾重叠
-    return Math.max(60.0, (safeW + 160.0) / PlayerDanmakuLayer.SCROLL_DURATION);
+    return Math.max(60.0, (safeW + 160.0) / this.scrollDurationSec());
   }
 
-  /** 被在屏固定弹幕占用的行 */
-  private fixedOccupiedRows(): Set<number> {
-    const rows: Set<number> = new Set<number>();
-    for (let i = 0; i < this.activeList.length; i++) {
-      const act = this.activeList[i];
-      if (act.mode !== 0) {
-        rows.add(act.row);
-      }
-    }
-    return rows;
-  }
-
-  /** 为滚动弹幕挑一条可用的行：第 0 层整行；大播放器上第 0 层全满时启用错开半行的第 1 层 */
-  private pickScrollLane(startX: number, itemWidth: number): LanePick {
-    const pick = new LanePick();
-    const occupied = this.fixedOccupiedRows();
-    const scrollRows = this.scrollRows();
-    const rowH = this.rowHeight();
-    const layers = this.allowOffsetLayer() ? 2 : 1;
-    for (let layer = 0; layer < layers; layer++) {
-      const span = layer === 0 ? 1 : 2;
-      const rowsInLayer = scrollRows - (span - 1);
-      for (let r = 0; r < rowsInLayer; r++) {
-        let blocked = false;
-        for (let k = 0; k < span; k++) {
-          if (occupied.has(r + k)) {
-            blocked = true;
-          }
-        }
-        if (blocked || this.scrollBlocked(r, span, startX, itemWidth)) {
-          continue;
-        }
-        pick.lane = layer * 100 + r;
-        pick.row = r;
-        pick.rowSpan = span;
-        pick.y = this.rowY(r) + layer * rowH / 2;
-        return pick;
-      }
-    }
-    return pick;
-  }
-
-  /** 为固定弹幕挑一条空闲的固定行：顶部从上往下，底部从下往上 */
   private pickFixedLane(mode: number): LanePick {
     const pick = new LanePick();
     const maxFixed = this.fixedRows();
@@ -659,34 +698,65 @@ export struct PlayerDanmakuLayer {
 
   private spawnSingleComment(c: DanmakuComment, elapsed: number = 0.0): boolean {
     const mode = PlayerDanmakuLayer.modeOf(c);
+    if (!this.isModeAllowed(mode)) {
+      return false;
+    }
     if (mode !== 0 && elapsed >= PlayerDanmakuLayer.FIXED_DURATION) {
       return false;
     }
+    const baseFs = this.baseFontSize();
     const highlight = c.border === true;
+    const scale = highlight ? 1.0 : danmakuFontScale(c.text);
+    const fontSize = Math.round(baseFs * scale * 2) / 2;
+    const layer = mode === 0 ? danmakuDepthLayer(scale) : 2;
     const safeL = this.safeLeft();
     const safeR = this.safeRight();
     const safeW = safeR - safeL;
-    const speed = this.getScrollSpeed();
+    const baseSpeed = this.getScrollSpeed();
+    const speed = mode === 0 ? baseSpeed * parallaxSpeedFactor(scale) : 0;
     const startX = safeR - (speed * elapsed);
 
-    // 先用不依赖文字宽度的条件判断有没有空位（宽度越大越难放下，宽度 0 都放不下就一定放不下），行满时不再测量文字
     const fixedPick = mode === 0 ? null : this.pickFixedLane(mode);
-    if (fixedPick !== null ? fixedPick.lane < 0 : this.pickScrollLane(startX, 0).lane < 0) {
+    if (fixedPick !== null && fixedPick.lane < 0) {
       return false;
     }
 
     const pad = highlight ? PlayerDanmakuLayer.BORDER_PAD : 0;
-    const itemWidth = this.measureText(c.text, highlight) + pad * 2;
-    // 若因历史恢复计算出的位置已经滑出安全左边缘，直接跳过
+    const itemWidth = this.measureText(c.text, highlight, fontSize) + pad * 2;
     if (mode === 0 && startX + itemWidth < safeL - 10) {
       return false;
     }
 
-    const pick = fixedPick !== null ? fixedPick : this.pickScrollLane(startX, itemWidth);
-    if (pick.lane < 0) {
-      return false; // 行满：由调用方决定排队还是放弃
+    const textH = this.textHeightFor(fontSize);
+    const remainSec = mode === 0
+      ? Math.max(0.1, (startX + itemWidth - (safeL - 10)) / Math.max(1, speed))
+      : Math.max(0.1, PlayerDanmakuLayer.FIXED_DURATION - elapsed);
+
+    let y = 0;
+    let lane = layer;
+    let row = 0;
+    if (mode === 0) {
+      y = findParallaxScrollY(
+        this.activeList,
+        layer,
+        startX,
+        itemWidth,
+        speed,
+        remainSec,
+        textH,
+        this.gridTop(),
+        this.scrollMaxBottom(),
+        baseFs,
+        PlayerDanmakuLayer.LANE_GAP
+      );
+      if (y < 0) {
+        return false;
+      }
+    } else {
+      lane = fixedPick!.lane;
+      row = fixedPick!.row;
+      y = fixedPick!.y + (this.rowHeight() - textH) / 2;
     }
-    const textH = this.textHeight();
 
     const color = PlayerDanmakuLayer.parseColor(c.color);
     const item = new ActiveDanmaku();
@@ -696,19 +766,38 @@ export struct PlayerDanmakuLayer {
     item.border = highlight;
     item.mode = mode;
     item.time = c.time;
-    item.lane = pick.lane;
-    item.row = pick.row;
-    item.rowSpan = pick.rowSpan;
+    item.lane = lane;
+    item.layer = layer;
+    item.row = row;
+    item.fontSize = fontSize;
+    item.alpha = danmakuDepthAlpha(highlight, color, scale);
+    item.rank = danmakuLayerRank(highlight, color);
     item.width = itemWidth;
     item.height = textH;
-    // 固定弹幕严格居中于安全可视区域内
     item.x = mode === 0 ? startX : safeL + Math.max(0, (safeW - itemWidth) / 2);
-    // 文字在行内垂直居中（第 1 层跨两行时居中于两行交界，与上下行文字仍留有间隙）
-    item.y = pick.y + (this.rowHeight() - textH) / 2;
-    item.speed = mode === 0 ? speed : 0;
-    item.remainSec = mode === 0 ?
-      Math.max(0.1, PlayerDanmakuLayer.SCROLL_DURATION - elapsed) :
-      Math.max(0.1, PlayerDanmakuLayer.FIXED_DURATION - elapsed);
+    item.y = y;
+    item.speed = speed;
+    item.remainSec = remainSec;
+    if (this.isCanvasReady) {
+      const sp = createDanmakuSprite(
+        this.settings,
+        item.text,
+        item.color,
+        item.shadow,
+        this.fontFor(highlight, fontSize),
+        itemWidth,
+        textH,
+        highlight,
+        PlayerDanmakuLayer.BORDER_PAD,
+        PlayerDanmakuLayer.BORDER_EXTENT
+      );
+      if (sp) {
+        item.sprite = sp.bitmap;
+        item.spritePad = sp.pad;
+        item.spriteW = sp.width;
+        item.spriteH = sp.height;
+      }
+    }
     this.activeList.push(item);
     return true;
   }
@@ -722,12 +811,13 @@ export struct PlayerDanmakuLayer {
       this.lastTickMs = now;
       return;
     }
-    const dt = (now - this.lastTickMs) / 1000.0;
+    const rawDt = (now - this.lastTickMs) / 1000.0;
     this.lastTickMs = now;
 
-    if (dt <= 0 || dt > 0.1) {
+    if (rawDt <= 0) {
       return;
     }
+    const dt = Math.min(0.05, rawDt);
 
     const speedFactor = Math.max(0.2, this.playbackSpeed > 0 ? this.playbackSpeed : 1.0);
     const lastTime = this.currentVideoTime;
@@ -736,44 +826,26 @@ export struct PlayerDanmakuLayer {
     this.spawnBetween(lastTime, this.currentVideoTime);
 
     const safeL = this.safeLeft();
-    for (let i = this.activeList.length - 1; i >= 0; i--) {
+    let writeIdx = 0;
+    for (let i = 0; i < this.activeList.length; i++) {
       const item = this.activeList[i];
+      let expired = false;
       if (item.mode === 0) {
         item.x -= item.speed * dt * speedFactor;
-        if (item.x + item.width < safeL - 10) {
-          this.activeList.splice(i, 1);
-        }
+        expired = item.x + item.width < safeL - 10;
       } else {
         item.remainSec -= dt * speedFactor;
-        if (item.remainSec <= 0) {
-          this.activeList.splice(i, 1);
-        }
+        expired = item.remainSec <= 0;
+      }
+      if (expired) {
+        this.retireSprite(item);
+      } else {
+        this.activeList[writeIdx++] = item;
       }
     }
+    this.activeList.length = writeIdx;
 
     this.renderDanmaku();
-  }
-
-  private drawBorderBox(ctx: CanvasRenderingContext2D, item: ActiveDanmaku): void {
-    const x = item.x;
-    const y = item.y - PlayerDanmakuLayer.BORDER_EXTENT;
-    const w = item.width - 2;
-    const h = item.height + PlayerDanmakuLayer.BORDER_EXTENT * 2;
-    const r = h / 2;
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.arcTo(x + w, y, x + w, y + r, r);
-    ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-    ctx.lineTo(x + r, y + h);
-    ctx.arcTo(x, y + h, x, y + h - r, r);
-    ctx.arcTo(x, y, x + r, y, r);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-    ctx.fill();
-    ctx.lineWidth = 1.2;
-    ctx.strokeStyle = item.color;
-    ctx.stroke();
   }
 
   private renderDanmaku(): void {
@@ -797,38 +869,64 @@ export struct PlayerDanmakuLayer {
       return;
     }
 
-    ctx.save();
-    // 强制执行安全区域裁剪：任何超出安全区矩形的绘制均被拦截，绝对不侵入系统状态栏/挖孔/导航条
-    ctx.beginPath();
-    ctx.rect(safeL, safeT, safeW, safeH);
-    ctx.clip();
+    const needClip = safeL > 0 || safeT > 0 || safeW < this.viewWidth || safeH < this.viewHeight;
+    if (needClip) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(safeL, safeT, safeW, safeH);
+      ctx.clip();
+    }
 
     ctx.textBaseline = 'top';
-    const normalFont = this.fontFor(false);
-    const boldFont = this.fontFor(true);
+    let lastFont = '';
+    let lastAlpha = -1;
+    const baseOpacity = Math.min(1.0, Math.max(0.1, this.cfgOpacity));
 
     for (let i = 0; i < this.activeList.length; i++) {
       const item = this.activeList[i];
-      if (item.y < safeT || item.y + item.height > safeB) {
+      if (!this.isModeAllowed(item.mode) || item.y < safeT || item.y + item.height > safeB) {
+        continue;
+      }
+      const nextAlpha = item.alpha * baseOpacity;
+      if (nextAlpha !== lastAlpha) {
+        ctx.globalAlpha = nextAlpha;
+        lastAlpha = nextAlpha;
+      }
+      if (item.sprite) {
+        ctx.drawImage(
+          item.sprite,
+          item.x - item.spritePad,
+          item.y - item.spritePad,
+          item.spriteW,
+          item.spriteH
+        );
         continue;
       }
       let textX = item.x;
       if (item.border) {
-        ctx.shadowBlur = 0;
-        ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 0;
-        this.drawBorderBox(ctx, item);
+        drawDanmakuBorder(
+          ctx,
+          item.x,
+          item.y,
+          item.width,
+          item.height,
+          item.color,
+          PlayerDanmakuLayer.BORDER_EXTENT
+        );
         textX = item.x + PlayerDanmakuLayer.BORDER_PAD + 2;
       }
-      ctx.font = item.border ? boldFont : normalFont;
-      ctx.shadowColor = item.shadow;
-      ctx.shadowBlur = 2;
-      ctx.shadowOffsetX = 1;
-      ctx.shadowOffsetY = 1;
+      const nextFont = this.fontFor(item.border, item.fontSize);
+      if (nextFont !== lastFont) {
+        ctx.font = nextFont;
+        lastFont = nextFont;
+      }
       ctx.fillStyle = item.color;
       ctx.fillText(item.text, textX, item.y);
     }
-    ctx.restore();
+    ctx.globalAlpha = 1;
+    if (needClip) {
+      ctx.restore();
+    }
   }
 
   private clearCanvas(): void {
@@ -860,7 +958,7 @@ export struct PlayerDanmakuLayer {
     }
     if (!this.animator) {
       this.animator = this.getUIContext().createAnimator({
-        duration: 16,
+        duration: 60000,
         easing: 'linear',
         begin: 0,
         end: 1,
@@ -870,9 +968,9 @@ export struct PlayerDanmakuLayer {
         delay: 0
       });
       this.animator.setExpectedFrameRateRange({
-        min: 30,
+        min: 60,
         max: 120,
-        expected: 60
+        expected: 120
       });
       this.animator.onFrame = (_val: number) => {
         this.onTick();
@@ -917,7 +1015,7 @@ export struct PlayerDanmakuLayer {
     .width('100%')
     .height('100%')
     .hitTestBehavior(HitTestMode.None)
-    .opacity(this.visible ? 0.82 : 0)
+    .visibility(this.visible ? Visibility.Visible : Visibility.None)
     .onAreaChange((_old: Area, area: Area) => {
       const w = Number(area.width);
       const h = Number(area.height);

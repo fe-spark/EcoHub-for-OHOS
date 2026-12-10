@@ -1,5 +1,8 @@
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
+import { AppSettingsManager } from '../../services/AppSettingsManager';
+import { ServerConfigManager } from '../../services/ServerConfigManager';
+import { ServerCompat } from '../../services/ServerCompat';
 
 /**
  * 把采集站塞进一条字符串里的多地址，以及只含 EXT-X-STREAM-INF 的主列表，
@@ -255,5 +258,40 @@ export class PlayerPlayableUrl {
   private static queryKey(part: string): string {
     const eq = part.indexOf('=');
     return eq >= 0 ? part.substring(0, eq) : part;
+  }
+
+  static isHttpM3u8(raw: string): boolean {
+    const trimmed = raw.trim();
+    const lower = trimmed.toLowerCase();
+    if (!lower.startsWith('http://') && !lower.startsWith('https://')) {
+      return false;
+    }
+    return PlayerPlayableUrl.isM3u8(trimmed);
+  }
+
+  static wrapAdFilterUrl(rawUrl: string, allowAdFilter: boolean): string {
+    const url = rawUrl.trim();
+    if (!allowAdFilter || url.length === 0) {
+      return url;
+    }
+    if (AppStorage.get<boolean>(AppSettingsManager.STORAGE_KEY_AD_FILTER) !== true) {
+      return url;
+    }
+    if (!ServerCompat.getInstance().isV3 || !PlayerPlayableUrl.isHttpM3u8(url)) {
+      return url;
+    }
+    if (url.indexOf('/hls/clean') >= 0) {
+      return url;
+    }
+    const apiBase = ServerConfigManager.getInstance().getApiBase();
+    if (!apiBase) {
+      return url;
+    }
+    const provideKey = ServerConfigManager.getInstance().getProvideKey();
+    let query = `u=${encodeURIComponent(url)}`;
+    if (provideKey) {
+      query += `&key=${encodeURIComponent(provideKey)}`;
+    }
+    return `${apiBase}/hls/clean?${query}`;
   }
 }
