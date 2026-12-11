@@ -2,45 +2,18 @@ import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { AppSettingsManager } from '../../services/AppSettingsManager';
 import { ServerConfigManager } from '../../services/ServerConfigManager';
-import { ServerCompat } from '../../services/ServerCompat';
 
 /**
  * 把采集站塞进一条字符串里的多地址，以及只含 EXT-X-STREAM-INF 的主列表，
- * 收成播放器能直接打开的媒体地址。
- * 这个源的主列表把 BANDWIDTH 写成 128，鸿蒙会拒掉唯一一路，或按错误的 RESOLUTION 排画面。
+ * 收成播放器能直接打开的媒体地址。开启去广时改为云端 /api/hls/clean。
  */
-export interface AdFilterRemovedInfo {
-  removedCount: number;
-  removedDuration: number;
+export interface PlayableSource {
+  playUrl: string;
+  fallbackUrl: string;
 }
 
 export class PlayerPlayableUrl {
   private static readonly FETCH_MS: number = 1500;
-
-  static async normalize(raw: string): Promise<string> {
-    console.info(`[VideoLink] 列表解析前: ${raw}`);
-    let current = PlayerPlayableUrl.firstUrl(raw);
-    for (let hop = 0; hop < 2; hop++) {
-      if (!PlayerPlayableUrl.isM3u8(current)) {
-        return current;
-      }
-      const text = await PlayerPlayableUrl.fetchText(current);
-      if (text.length === 0 || text.indexOf('#EXT-X-STREAM-INF') < 0 || text.indexOf('#EXTINF') >= 0) {
-        return current;
-      }
-      const variant = PlayerPlayableUrl.bestVariant(text);
-      if (variant.length === 0) {
-        return current;
-      }
-      const next = PlayerPlayableUrl.resolve(current, variant);
-      if (next === current) {
-        return current;
-      }
-      console.info(`[PlayerPlayableUrl] 主列表改为媒体列表: ${next}`);
-      current = next;
-    }
-    return current;
-  }
 
   static firstUrl(raw: string): string {
     const text = raw.trim();
@@ -74,18 +47,17 @@ export class PlayerPlayableUrl {
     return path.indexOf('.m3u8') >= 0;
   }
 
-  private static async fetchText(url: string): Promise<string> {
+  private static async fetchText(url: string, timeoutMs: number = PlayerPlayableUrl.FETCH_MS): Promise<string> {
     const client = http.createHttp();
     try {
       const res = await client.request(url, {
         method: http.RequestMethod.GET,
         expectDataType: http.HttpDataType.STRING,
-        connectTimeout: PlayerPlayableUrl.FETCH_MS,
-        readTimeout: PlayerPlayableUrl.FETCH_MS,
+        connectTimeout: timeoutMs,
+        readTimeout: timeoutMs,
         header: {
           'User-Agent': 'Mozilla/5.0 (Mobile; OpenHarmony)',
-          'Accept': '*/*',
-          'Accept-Encoding': 'identity'
+          'Accept': '*/*'
         }
       });
       if (res.responseCode < 200 || res.responseCode >= 300) {
@@ -121,7 +93,7 @@ export class PlayerPlayableUrl {
       if (line.length === 0) {
         continue;
       }
-      if (line.indexOf('#EXT-X-STREAM-INF') === 0) {
+      if (line.toUpperCase().indexOf('#EXT-X-STREAM-INF') === 0) {
         pendingScore = PlayerPlayableUrl.resolutionPixels(line);
         continue;
       }
@@ -274,139 +246,164 @@ export class PlayerPlayableUrl {
     return PlayerPlayableUrl.isM3u8(trimmed);
   }
 
-  static wrapAdFilterUrl(rawUrl: string, allowAdFilter: boolean): string {
-    const url = rawUrl.trim();
-    if (!allowAdFilter || url.length === 0) {
-      return url;
-    }
-    if (AppStorage.get<boolean>(AppSettingsManager.STORAGE_KEY_AD_FILTER) !== true) {
-      return url;
-    }
-    if (!ServerCompat.getInstance().isV3 || !PlayerPlayableUrl.isHttpM3u8(url)) {
-      return url;
-    }
-    if (url.indexOf('/hls/clean') >= 0) {
-      return url;
-    }
-    const apiBase = ServerConfigManager.getInstance().getApiBase();
-    if (!apiBase) {
-      return url;
-    }
-    const provideKey = ServerConfigManager.getInstance().getProvideKey();
-    let query = `u=${encodeURIComponent(url)}`;
-    if (provideKey) {
-      query += `&key=${encodeURIComponent(provideKey)}`;
-    }
-    return `${apiBase}/hls/clean?${query}`;
+  private static isMasterPlaylist(text: string): boolean {
+    return /#EXT-X-STREAM-INF\b/i.test(text);
   }
 
-  static parseAdFilterRemovedHeader(raw?: string): AdFilterRemovedInfo | undefined {
-    if (!raw) {
-      return undefined;
-    }
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      return undefined;
-    }
-    const parts = trimmed.split(',');
-    const count = Number.parseInt(parts[0].trim(), 10);
-    const dur = parts.length > 1 ? Number.parseFloat(parts[1].trim()) : 0;
-    if (!Number.isFinite(count) || count <= 0) {
-      return undefined;
-    }
-    return {
-      removedCount: count,
-      removedDuration: Number.isFinite(dur) && dur > 0 ? dur : 0,
-    };
+  private static adFilterOn(): boolean {
+    return AppStorage.get<boolean>(AppSettingsManager.STORAGE_KEY_AD_FILTER) === true;
   }
 
-  static formatAdFilterSummary(info: AdFilterRemovedInfo): string {
-    const sec = Math.max(1, Math.round(info.removedDuration));
-    return `已跳过 ${info.removedCount} 段插播广告 · 约 ${sec} 秒`;
+  /** 私有化站点把订阅密钥放进 query，播放器拉取子清单时才能通过守卫。 */
+  static cloudCleanUrl(rawUrl: string): string {
+    const manager = ServerConfigManager.getInstance();
+    const apiBase = manager.getApiBase();
+    if (!apiBase || !PlayerPlayableUrl.isHttpM3u8(rawUrl)) {
+      return '';
+    }
+    let clean = `${apiBase}/hls/clean?u=${encodeURIComponent(rawUrl)}`;
+    const key = manager.getProvideKey();
+    if (key.length > 0) {
+      clean += `&key=${encodeURIComponent(key)}`;
+    }
+    return clean;
   }
 
-  private static headerValue(header: Object | undefined, targetKey: string): string | undefined {
+  static formatSummary(removedCount: number, removedDuration: number): string {
+    if (removedCount <= 0) {
+      return '广告过滤已开启 · 跳过 0 段广告';
+    }
+    const sec = Math.max(1, Math.round(removedDuration));
+    return `已跳过 ${removedCount} 段插播广告 · 约 ${sec} 秒`;
+  }
+
+  private static headerOf(header: Object | undefined, name: string): string {
     if (!header) {
-      return undefined;
+      return '';
     }
-    const rec = header as Record<string, Object>;
-    const lowerTarget = targetKey.toLowerCase();
-    const keys = Object.keys(rec);
+    const bag = header as Record<string, Object>;
+    const target = name.toLowerCase();
+    const keys = Object.keys(bag);
     for (let i = 0; i < keys.length; i++) {
-      if (keys[i].toLowerCase() === lowerTarget) {
-        const val = rec[keys[i]];
-        if (typeof val === 'string') {
-          return val;
+      if (keys[i].toLowerCase() === target) {
+        const raw = bag[keys[i]];
+        if (typeof raw === 'string') {
+          return raw;
         }
-        if (Array.isArray(val) && val.length > 0 && typeof val[0] === 'string') {
-          return val[0];
+        if (Array.isArray(raw) && raw.length > 0 && typeof raw[0] === 'string') {
+          return raw[0];
         }
       }
     }
-    return undefined;
+    return '';
   }
 
-  private static extractChildCleanUrl(masterContent: string, masterUrl: string): string | undefined {
-    if (masterContent.indexOf('#EXT-X-STREAM-INF') < 0) {
-      return undefined;
+  private static resolveCleanSubUrl(baseUrl: string, ref: string): string {
+    if (ref.indexOf('http://') === 0 || ref.indexOf('https://') === 0) {
+      return ref;
     }
-    const lines = masterContent.split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (line.length === 0 || line.startsWith('#') || line.indexOf('/hls/clean') < 0) {
-        continue;
-      }
-      if (line.startsWith('http://') || line.startsWith('https://')) {
-        return line;
-      }
-      const proto = masterUrl.indexOf('://');
+    if (ref.charAt(0) === '/') {
+      const proto = baseUrl.indexOf('://');
       const hostStart = proto >= 0 ? proto + 3 : 0;
-      const pathStart = masterUrl.indexOf('/', hostStart);
-      if (line.startsWith('/')) {
-        const origin = pathStart >= 0 ? masterUrl.substring(0, pathStart) : masterUrl;
-        return `${origin}${line}`;
-      }
-      return PlayerPlayableUrl.resolve(masterUrl, line);
+      const pathStart = baseUrl.indexOf('/', hostStart);
+      const origin = pathStart >= 0 ? baseUrl.substring(0, pathStart) : baseUrl;
+      return origin + ref;
     }
-    return undefined;
+    return PlayerPlayableUrl.resolve(baseUrl, ref);
   }
 
-  static async fetchAdFilterSummary(cleanUrl: string): Promise<AdFilterRemovedInfo | undefined> {
-    let current = cleanUrl;
-    for (let hop = 0; hop < 2; hop++) {
+  private static summaryFromPlaylist(header: string, body: string): string {
+    if (body.indexOf('#EXTM3U') < 0 || PlayerPlayableUrl.isMasterPlaylist(body)) {
+      return '';
+    }
+    if (header.length === 0) {
+      return PlayerPlayableUrl.formatSummary(0, 0);
+    }
+    const comma = header.indexOf(',');
+    const count = Number(comma >= 0 ? header.substring(0, comma) : header);
+    const duration = comma >= 0 ? Number(header.substring(comma + 1)) : 0;
+    if (!Number.isFinite(count) || count < 0) {
+      return PlayerPlayableUrl.formatSummary(0, 0);
+    }
+    return PlayerPlayableUrl.formatSummary(count, Number.isFinite(duration) ? duration : 0);
+  }
+
+  /** 与播放器并行请求同一清洗地址，只读 X-AdFilter-Removed。遇到主清单时继续跟进子清单，失败返回空串。 */
+  static async readCleanSummary(cleanUrl: string): Promise<string> {
+    let currentUrl = cleanUrl;
+    for (let hop = 0; hop < 3; hop++) {
       const client = http.createHttp();
       try {
-        const res = await client.request(current, {
+        const res = await client.request(currentUrl, {
           method: http.RequestMethod.GET,
           expectDataType: http.HttpDataType.STRING,
-          connectTimeout: 2500,
-          readTimeout: 2500,
-          header: {
-            'User-Agent': 'EcoHub-OHOS',
-            'Accept': '*/*',
-          }
+          connectTimeout: 15000,
+          readTimeout: 20000,
+          header: { 'Accept': '*/*' }
         });
-        if (res.responseCode !== 200) {
-          return undefined;
+        if (res.responseCode < 200 || res.responseCode >= 300) {
+          return '';
         }
-        const info = PlayerPlayableUrl.parseAdFilterRemovedHeader(
-          PlayerPlayableUrl.headerValue(res.header, 'x-adfilter-removed')
+        const body = PlayerPlayableUrl.bodyText(res.result);
+        const summary = PlayerPlayableUrl.summaryFromPlaylist(
+          PlayerPlayableUrl.headerOf(res.header, 'x-adfilter-removed'),
+          body
         );
-        if (info) {
-          return info;
+        if (summary.length > 0) {
+          return summary;
         }
-        const body = typeof res.result === 'string' ? res.result : '';
-        const child = PlayerPlayableUrl.extractChildCleanUrl(body, current);
-        if (!child || child === current) {
-          return undefined;
+        if (!PlayerPlayableUrl.isMasterPlaylist(body)) {
+          return '';
         }
-        current = child;
+        const variant = PlayerPlayableUrl.bestVariant(body);
+        if (variant.length === 0) {
+          return '';
+        }
+        const nextUrl = PlayerPlayableUrl.resolveCleanSubUrl(currentUrl, variant);
+        if (nextUrl.length === 0 || nextUrl === currentUrl) {
+          return '';
+        }
+        currentUrl = nextUrl;
       } catch (_err) {
-        return undefined;
+        return '';
       } finally {
         client.destroy();
       }
     }
-    return undefined;
+    return '';
+  }
+
+  /**
+   * 多地址取首链。去广开启时直接换成云端清洗地址；否则展开主清单到一条媒体地址。
+   */
+  static async preparePlayableSource(raw: string, allowAdFilter: boolean): Promise<PlayableSource> {
+    const first = PlayerPlayableUrl.firstUrl(raw);
+    if (allowAdFilter && PlayerPlayableUrl.adFilterOn() && PlayerPlayableUrl.isHttpM3u8(first)) {
+      const clean = PlayerPlayableUrl.cloudCleanUrl(first);
+      if (clean.length > 0) {
+        return { playUrl: clean, fallbackUrl: first };
+      }
+    }
+
+    let curUrl = first;
+    for (let hop = 0; hop < 2; hop++) {
+      if (!PlayerPlayableUrl.isM3u8(curUrl)) {
+        break;
+      }
+      const text = await PlayerPlayableUrl.fetchText(curUrl, PlayerPlayableUrl.FETCH_MS);
+      if (text.length === 0 || !PlayerPlayableUrl.isMasterPlaylist(text)) {
+        break;
+      }
+      const variant = PlayerPlayableUrl.bestVariant(text);
+      if (variant.length === 0) {
+        break;
+      }
+      const next = PlayerPlayableUrl.resolve(curUrl, variant);
+      if (next === curUrl) {
+        break;
+      }
+      curUrl = next;
+    }
+    return { playUrl: curUrl, fallbackUrl: '' };
   }
 }

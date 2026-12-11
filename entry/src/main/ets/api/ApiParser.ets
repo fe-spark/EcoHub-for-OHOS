@@ -18,6 +18,8 @@ import {
   PlaySource,
   SearchResult,
   SearchSourceTab,
+  SentryPublicConfig,
+  TelemetryPublicConfig,
   TipChannel
 } from '../types/FilmModels';
 import { FormatUtil } from '../common/utils/FormatUtil';
@@ -449,6 +451,23 @@ export class ApiParser {
       };
       channels.push(channel);
     }
+    const telemetryRaw = ApiParser.obj(record, 'telemetry');
+    const sentryRaw = ApiParser.obj(telemetryRaw, 'sentry');
+    const sampleRaw = sentryRaw['tracesSampleRate'] !== undefined
+      ? ApiParser.num(sentryRaw, 'tracesSampleRate', 0.1)
+      : 0.1;
+    const sentryCfg: SentryPublicConfig = {
+      enabled: ApiParser.bool(sentryRaw, 'enabled'),
+      dsn: ApiParser.str(sentryRaw, 'dsn').trim(),
+      environment: ApiParser.str(sentryRaw, 'environment', 'production').trim() || 'production',
+      tracesSampleRate: sampleRaw >= 0 && sampleRaw <= 1 ? sampleRaw : 0.1
+    };
+    const telemetryCfg: TelemetryPublicConfig = {
+      analyticsEnabled: telemetryRaw['analyticsEnabled'] === undefined
+        ? true
+        : ApiParser.bool(telemetryRaw, 'analyticsEnabled', true),
+      sentry: sentryCfg
+    };
     const config: BasicConfig = {
       siteName: ApiParser.str(record, 'siteName', 'EcoHub'),
       siteUrl: ApiParser.str(record, 'siteUrl'),
@@ -468,7 +487,8 @@ export class ApiParser {
       noticeShowInWeb: notice['showInWeb'] === undefined ? true : ApiParser.bool(notice, 'showInWeb', true),
       noticeShowInApp: notice['showInApp'] === undefined ? true : ApiParser.bool(notice, 'showInApp', true),
       noticeAppVersion: ApiParser.str(notice, 'appVersion') || ApiParser.str(notice, 'version', ''),
-      noticeVersion: ApiParser.str(notice, 'appVersion') || ApiParser.str(notice, 'version', '')
+      noticeVersion: ApiParser.str(notice, 'appVersion') || ApiParser.str(notice, 'version', ''),
+      telemetry: telemetryCfg
     };
     return config;
   }

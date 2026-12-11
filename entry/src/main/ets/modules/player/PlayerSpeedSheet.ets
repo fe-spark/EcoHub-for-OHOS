@@ -16,7 +16,6 @@ export struct PlayerSpeedSheet {
   onPick: (index: number) => void = (_index: number) => {};
   onPickScale: (mode: number) => void = (_mode: number) => {};
   onToggleMute: () => void = () => {};
-  @Prop showAdFilter: boolean = false;
   onOpenDanmaku?: () => void;
   onClosed: () => void = () => {};
   private dialog: CustomDialogController | null = null;
@@ -53,7 +52,6 @@ export struct PlayerSpeedSheet {
         onToggleMute: () => {
           this.onToggleMute();
         },
-        showAdFilter: this.showAdFilter,
         onOpenDanmaku: this.onOpenDanmaku,
         onClose: () => {
           this.close();

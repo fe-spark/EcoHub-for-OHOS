@@ -8,6 +8,9 @@ import { ClipboardSniffer } from '../common/utils/ClipboardSniffer';
 import { SiteHeartbeat } from '../services/SiteHeartbeat';
 import { AppOrientation } from '../common/utils/AppOrientation';
 import { WindowBar } from '../common/utils/WindowBar';
+import { TelemetryReporter } from '../services/TelemetryReporter';
+import { FilmApi } from '../api/FilmApi';
+import { BasicConfig } from '../types/FilmModels';
 
 
 const CUSTOM_FONT_FAMILY: string = 'CalligraphyFont';
@@ -37,6 +40,7 @@ export default class EntryAbility extends UIAbility {
   onDestroy(): void {
     SiteHeartbeat.getInstance().stop();
     AppOrientation.onDestroy();
+    TelemetryReporter.getInstance().destroy();
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
@@ -51,7 +55,11 @@ export default class EntryAbility extends UIAbility {
     Promise.all([
       ServerConfigManager.getInstance().init(this.context),
       AppSettingsManager.getInstance().init(this.context),
+      TelemetryReporter.getInstance().init(this.context),
     ]).then(() => {
+      FilmApi.onConfigChange((config: BasicConfig) => {
+        TelemetryReporter.getInstance().syncConfig(config.telemetry);
+      });
       return HistoryManager.migrateLegacy();
     }).then(() => {
       windowStage.loadContent('pages/SplashPage', (err) => {

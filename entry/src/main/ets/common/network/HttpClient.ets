@@ -5,6 +5,7 @@ import { ApiEndpoint, ServerCompat } from '../../services/ServerCompat';
 import { QueryParams } from '../utils/QueryParams';
 import { SourceGuard } from '../../services/SourceGuard';
 import { SiteHeartbeat } from '../../services/SiteHeartbeat';
+import { TelemetryReporter } from '../../services/TelemetryReporter';
 import { AppVersionUtil } from '../utils/AppVersionUtil';
 
 export interface ApiResponse {
@@ -168,6 +169,12 @@ export class HttpClient {
       } catch (_e) {}
       this.checkPrivateIntercept(response.responseCode, rawBody, errMsg);
       this.checkMaintenanceIntercept(response.responseCode, errMsg);
+      if (response.responseCode >= 500 && response.responseCode !== 503) {
+        TelemetryReporter.getInstance().captureError(errMsg, '', 'ohos.api', {
+          'http.status': `${response.responseCode}`,
+          'url': url
+        });
+      }
       throw new HttpStatusError(response.responseCode, errMsg);
     } catch (err) {
       httpRequest.destroy();
@@ -176,6 +183,9 @@ export class HttpClient {
   }
 
   public trackView(action: string, resource: string = '', page: string = '', deviceModel: string = '', resourceCat: string = '', resourceTitle: string = '', collectSource: string = ''): void {
+    if (!TelemetryReporter.getInstance().isAnalyticsEnabled()) {
+      return;
+    }
     this.sendTrack(action, resource, page, deviceModel, resourceCat, resourceTitle, collectSource).catch(() => {});
   }
 
@@ -455,6 +465,12 @@ export class HttpClient {
       if (interceptOnAuthFail) {
         this.checkPrivateIntercept(response.responseCode, rawBody, errMsg);
         this.checkMaintenanceIntercept(response.responseCode, errMsg);
+      }
+      if (response.responseCode >= 500 && response.responseCode !== 503) {
+        TelemetryReporter.getInstance().captureError(errMsg, '', 'ohos.api', {
+          'http.status': `${response.responseCode}`,
+          'url': url
+        });
       }
       throw new HttpStatusError(response.responseCode, errMsg);
     } catch (err) {

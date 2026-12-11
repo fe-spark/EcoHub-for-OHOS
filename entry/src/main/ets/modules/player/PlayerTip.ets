@@ -6,7 +6,6 @@ import { PlayerTipKind } from './PlayerPan';
 import { PlayerScale, PlayerScaleItem, PlayerScaleMode } from './PlayerScale';
 import { DanmakuLoadState, DanmakuStatusDot, DanmakuStatusTone } from './DanmakuStatus';
 import { APP_KEY_DANMAKU_STATE, defaultDanmakuLoadState } from './DanmakuCandidateSheet';
-import { AppSettingsManager } from '../../services/AppSettingsManager';
 
 @Component
 export struct PlayerTip {
@@ -349,7 +348,6 @@ export struct PlayerSettingsDialog {
   onPickSpeed: (index: number) => void = (_index: number) => {}
   onPickScale: (mode: number) => void = (_mode: number) => {}
   onToggleMute: () => void = () => {}
-  showAdFilter: boolean = false
   onOpenDanmaku?: () => void
   onClose?: () => void
   @State private currentSpeed: string = '1.0x'
@@ -357,7 +355,6 @@ export struct PlayerSettingsDialog {
   @State private currentMuted: boolean = false
   @StorageProp(APP_KEY_DANMAKU_STATE) private liveDanmakuState: DanmakuLoadState = defaultDanmakuLoadState()
   @StorageLink('SETTING_DANMAKU_ENABLED') private liveDanmakuEnabled: boolean = true
-  @StorageLink('SETTING_AD_FILTER') private adFilterEnabled: boolean = false
   @StorageLink('SAFE_INSET_BOTTOM') private bottomInset: number = 16
 
   aboutToAppear(): void {
@@ -388,13 +385,6 @@ export struct PlayerSettingsDialog {
     }
     this.currentMuted = next
     this.onToggleMute()
-  }
-
-  private applyAdFilter(next: boolean): void {
-    if (next === this.adFilterEnabled) {
-      return
-    }
-    AppSettingsManager.getInstance().setAdFilter(next)
   }
 
   build() {
@@ -539,38 +529,6 @@ export struct PlayerSettingsDialog {
         .onClick(() => {
           this.applyMuted(!this.currentMuted)
         })
-
-        if (this.showAdFilter) {
-          Row() {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                .fontSize(18)
-                .fontColor(['#FFFFFF'])
-              Text('广告过滤')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#FFFFFF')
-            }
-            .alignItems(VerticalAlign.Center)
-
-            Blank()
-
-            Toggle({ type: ToggleType.Switch, isOn: this.adFilterEnabled })
-              .selectedColor(AppTheme.ACCENT)
-              .switchPointColor(Color.White)
-              .onChange((isOn: boolean) => {
-                this.applyAdFilter(isOn)
-              })
-          }
-          .width('100%')
-          .height(44)
-          .padding({ left: 12, right: 12 })
-          .backgroundColor('rgba(255, 255, 255, 0.08)')
-          .borderRadius(14)
-          .onClick(() => {
-            this.applyAdFilter(!this.adFilterEnabled)
-          })
-        }
 
         if (this.canDanmaku && this.onOpenDanmaku) {
           Row() {

@@ -48,9 +48,7 @@ export class PlayerAv {
   private pendingUrl: string = '';
   private pendingGen: number = 0;
   private filteredOrigin: string = '';
-  private filterCleanUrl: string = '';
   private filterFallbackTried: boolean = false;
-  private filterSummaryNotified: boolean = false;
   private userPaused: boolean = false;
   private lastProgressMs: number = -1;
   private lastProgressAdvanceAt: number = 0;
@@ -98,8 +96,6 @@ export class PlayerAv {
       this.filterFallbackTried = false;
       this.filteredOrigin = '';
     }
-    this.filterCleanUrl = '';
-    this.filterSummaryNotified = false;
     console.info(`[PlayerAv] ijkplayer 开始打开: ${url}`);
     this.stopProgressTimer();
     this.pendingUrl = '';
@@ -109,25 +105,20 @@ export class PlayerAv {
       return;
     }
 
-    let playable = url;
-    try {
-      playable = await PlayerPlayableUrl.normalize(url);
-    } catch (_normErr) {}
-
+    const prepared = await PlayerPlayableUrl.preparePlayableSource(url, allowAdFilter);
     if (gen !== this.gen) {
       return;
     }
-    const wrapped = PlayerPlayableUrl.wrapAdFilterUrl(playable, allowAdFilter);
-    if (wrapped !== playable) {
-      this.filteredOrigin = playable;
-      this.filterCleanUrl = wrapped;
-      playable = wrapped;
+    const playable = prepared.playUrl;
+    if (prepared.fallbackUrl.length > 0) {
+      this.filteredOrigin = prepared.fallbackUrl;
+      this.notifyCleanSummary(gen, playable);
     }
     this.url = playable;
 
     // 若 XComponent 尚未完成 onLoad，暂存等待 onLoad 触发
     if (!this.xContext || !this.surfaceId) {
-      console.info(`[PlayerAv] xComponentContext 尚未就绪，暂存播放地址等待加载: ${playable}`);
+      console.info(`[PlayerAv] xComponentContext 尚未就绪，暂存播放地址等待加载: ${PlayerAv.logTarget(playable)}`);
       this.pendingUrl = playable;
       this.pendingGen = gen;
       return;
@@ -136,12 +127,30 @@ export class PlayerAv {
     await this.startPlayInternal(playable, gen);
   }
 
+  private notifyCleanSummary(gen: number, cleanUrl: string): void {
+    PlayerPlayableUrl.readCleanSummary(cleanUrl).then((summary: string) => {
+      if (gen !== this.gen || summary.length === 0 || this.filterFallbackTried) {
+        return;
+      }
+      this.listener.onAdFiltered(summary);
+    });
+  }
+
+  private static logTarget(url: string): string {
+    const at = url.indexOf('/hls/clean');
+    if (at < 0) {
+      return url;
+    }
+    const q = url.indexOf('?', at);
+    return q >= 0 ? url.substring(0, q) : url;
+  }
+
   private async startPlayInternal(playable: string, gen: number): Promise<void> {
     if (gen !== this.gen || !playable || !this.xContext || !this.surfaceId) {
       return;
     }
     try {
-      console.info(`[PlayerAv] startPlayInternal: ${playable}, surfaceId: ${this.surfaceId}`);
+      console.info(`[PlayerAv] startPlayInternal: ${PlayerAv.logTarget(playable)}, surfaceId: ${this.surfaceId}`);
       const ijk = IjkMediaPlayer.getInstance();
       this.ijk = ijk;
       ijk.setDebug(true);
@@ -158,7 +167,9 @@ export class PlayerAv {
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "soundtouch", "1"); // 倍速变调补偿
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", "1");  // 丢帧保同步
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", "1");  // 网络断线重连
-      ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "timeout", "15000000"); // 15s 超时
+      // 云端清洗含上游拉取和 TS 探测，首包可能超过普通 15s
+      const timeoutUs = this.filteredOrigin.length > 0 ? "25000000" : "15000000";
+      ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "timeout", timeoutUs);
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "dns_cache_clear", "1");
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", "EcoHub-OHOS");
 
@@ -187,24 +198,10 @@ export class PlayerAv {
     }
     const origin = this.filteredOrigin;
     this.filteredOrigin = '';
-    this.filterCleanUrl = '';
     this.filterFallbackTried = true;
-    this.filterSummaryNotified = true;
     this.listener.onAdFilterFallback();
     this.open(origin, false);
     return true;
-  }
-
-  private async checkAdFilterSummary(gen: number, cleanUrl: string): Promise<void> {
-    if (!cleanUrl || gen !== this.gen || this.filterFallbackTried || this.filterSummaryNotified) {
-      return;
-    }
-    const info = await PlayerPlayableUrl.fetchAdFilterSummary(cleanUrl);
-    if (!info || gen !== this.gen || this.filterFallbackTried || this.filterSummaryNotified) {
-      return;
-    }
-    this.filterSummaryNotified = true;
-    this.listener.onAdFiltered(PlayerPlayableUrl.formatAdFilterSummary(info));
   }
 
   play(): void {
@@ -266,8 +263,6 @@ export class PlayerAv {
     this.gen++;
     this.url = '';
     this.pendingUrl = '';
-    this.filterCleanUrl = '';
-    this.filterSummaryNotified = false;
     this.stopProgressTimer();
     await this.resetPlayer(true);
   }
@@ -287,9 +282,6 @@ export class PlayerAv {
           this.listener.onVideoSize(w, h);
         }
         this.listener.onPrepared(duration);
-        if (!this.filterFallbackTried && !this.filterSummaryNotified && this.filterCleanUrl.length > 0) {
-          void this.checkAdFilterSummary(gen, this.filterCleanUrl);
-        }
       }
     };
     ijk.setOnPreparedListener(onPrepared);

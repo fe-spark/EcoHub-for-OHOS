@@ -5,6 +5,18 @@ export interface TipChannel {
   link: string;
 }
 
+export interface SentryPublicConfig {
+  enabled: boolean;
+  dsn: string;
+  environment: string;
+  tracesSampleRate: number;
+}
+
+export interface TelemetryPublicConfig {
+  analyticsEnabled: boolean;
+  sentry: SentryPublicConfig;
+}
+
 export interface BasicConfig {
   siteName: string;
   siteUrl: string;
@@ -26,6 +38,7 @@ export interface BasicConfig {
   noticeAppVersion?: string;
   noticeVersion?: string;
   danmakuEnabled?: boolean;
+  telemetry?: TelemetryPublicConfig;
 }
 
 /**
