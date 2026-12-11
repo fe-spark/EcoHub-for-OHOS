@@ -7,6 +7,7 @@ import { SourceGuard } from '../../services/SourceGuard';
 import { SiteHeartbeat } from '../../services/SiteHeartbeat';
 import { TelemetryReporter } from '../../services/TelemetryReporter';
 import { AppVersionUtil } from '../utils/AppVersionUtil';
+import { Breakpoint } from '../utils/Breakpoint';
 
 export interface ApiResponse {
   code: number;
@@ -27,6 +28,7 @@ interface TrackViewPayload {
   app_version?: string;
   device_model?: string;
   device_id?: string;
+  screen?: string;
 }
 
 export class HttpStatusError extends Error {
@@ -189,6 +191,15 @@ export class HttpClient {
     this.sendTrack(action, resource, page, deviceModel, resourceCat, resourceTitle, collectSource).catch(() => {});
   }
 
+  private currentScreen(): string {
+    const w = Math.round(Breakpoint.windowWidth());
+    const h = Math.round(Breakpoint.windowHeight());
+    if (w <= 0 || h <= 0) {
+      return '';
+    }
+    return `${w}x${h}`;
+  }
+
   private resolveDeviceModel(customModel: string = ''): string {
     if (customModel && customModel.trim().length > 0) {
       return customModel.trim();
@@ -236,7 +247,8 @@ export class HttpClient {
       resource_title: resourceTitle,
       app_version: version,
       device_model: resolvedModel,
-      device_id: deviceId
+      device_id: deviceId,
+      screen: this.currentScreen()
     };
     const station = collectSource.trim();
     if (station.length > 0) {
