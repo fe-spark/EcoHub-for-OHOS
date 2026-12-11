@@ -9,8 +9,10 @@ import {
   OnInfoListener,
   VideoCodecMode,
 } from '@ohos/ijkplayer';
+import { fileIo } from '@kit.CoreFileKit';
 import { PlayerSpeed } from './PlayerSpeed';
 import { PlayerPlayableUrl } from './PlayerPlayableUrl';
+import { M3u8AdFilter } from './M3u8AdFilter';
 
 export class PlayerAvListener {
   onPrepared: (duration: number) => void = (_duration: number) => {};
@@ -48,9 +50,8 @@ export class PlayerAv {
   private pendingUrl: string = '';
   private pendingGen: number = 0;
   private filteredOrigin: string = '';
-  private filterCleanUrl: string = '';
+  private tempM3u8Path: string = '';
   private filterFallbackTried: boolean = false;
-  private filterSummaryNotified: boolean = false;
   private userPaused: boolean = false;
   private lastProgressMs: number = -1;
   private lastProgressAdvanceAt: number = 0;
@@ -98,8 +99,7 @@ export class PlayerAv {
       this.filterFallbackTried = false;
       this.filteredOrigin = '';
     }
-    this.filterCleanUrl = '';
-    this.filterSummaryNotified = false;
+    this.cleanupTempM3u8();
     console.info(`[PlayerAv] ijkplayer 开始打开: ${url}`);
     this.stopProgressTimer();
     this.pendingUrl = '';
@@ -109,19 +109,26 @@ export class PlayerAv {
       return;
     }
 
-    let playable = url;
-    try {
-      playable = await PlayerPlayableUrl.normalize(url);
-    } catch (_normErr) {}
-
+    const filtered = await PlayerPlayableUrl.preparePlayableSource(url, allowAdFilter);
     if (gen !== this.gen) {
+      if (filtered.tempFilePath) {
+        try {
+          fileIo.unlinkSync(filtered.tempFilePath);
+        } catch (_e) {}
+      }
       return;
     }
-    const wrapped = PlayerPlayableUrl.wrapAdFilterUrl(playable, allowAdFilter);
-    if (wrapped !== playable) {
-      this.filteredOrigin = playable;
-      this.filterCleanUrl = wrapped;
-      playable = wrapped;
+    let playable = filtered.playUrl;
+    if (filtered.tempFilePath.length > 0) {
+      this.filteredOrigin = filtered.originUrl;
+      this.tempM3u8Path = filtered.tempFilePath;
+    }
+    if (!this.filterFallbackTried) {
+      if (filtered.checked) {
+        this.listener.onAdFiltered(M3u8AdFilter.formatSummary(filtered.removedCount, filtered.removedDuration));
+      } else if (filtered.fetchFailed) {
+        this.listener.onAdFiltered('广告过滤异常，已自动切回原流');
+      }
     }
     this.url = playable;
 
@@ -161,6 +168,13 @@ export class PlayerAv {
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "timeout", "15000000"); // 15s 超时
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "dns_cache_clear", "1");
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", "EcoHub-OHOS");
+      if (this.tempM3u8Path.length > 0) {
+        ijk.setOption(
+          IjkMediaPlayer.OPT_CATEGORY_FORMAT,
+          "protocol_whitelist",
+          "concat,file,subfile,http,https,tls,rtp,tcp,udp,crypto,data"
+        );
+      }
 
       // 3. 绑定事件监听
       this.bindListeners(ijk, gen);
@@ -187,24 +201,21 @@ export class PlayerAv {
     }
     const origin = this.filteredOrigin;
     this.filteredOrigin = '';
-    this.filterCleanUrl = '';
+    this.cleanupTempM3u8();
     this.filterFallbackTried = true;
-    this.filterSummaryNotified = true;
     this.listener.onAdFilterFallback();
     this.open(origin, false);
     return true;
   }
 
-  private async checkAdFilterSummary(gen: number, cleanUrl: string): Promise<void> {
-    if (!cleanUrl || gen !== this.gen || this.filterFallbackTried || this.filterSummaryNotified) {
-      return;
+  private cleanupTempM3u8(): void {
+    const p = this.tempM3u8Path;
+    this.tempM3u8Path = '';
+    if (p.length > 0) {
+      try {
+        fileIo.unlinkSync(p);
+      } catch (_e) {}
     }
-    const info = await PlayerPlayableUrl.fetchAdFilterSummary(cleanUrl);
-    if (!info || gen !== this.gen || this.filterFallbackTried || this.filterSummaryNotified) {
-      return;
-    }
-    this.filterSummaryNotified = true;
-    this.listener.onAdFiltered(PlayerPlayableUrl.formatAdFilterSummary(info));
   }
 
   play(): void {
@@ -266,8 +277,7 @@ export class PlayerAv {
     this.gen++;
     this.url = '';
     this.pendingUrl = '';
-    this.filterCleanUrl = '';
-    this.filterSummaryNotified = false;
+    this.cleanupTempM3u8();
     this.stopProgressTimer();
     await this.resetPlayer(true);
   }
@@ -287,9 +297,6 @@ export class PlayerAv {
           this.listener.onVideoSize(w, h);
         }
         this.listener.onPrepared(duration);
-        if (!this.filterFallbackTried && !this.filterSummaryNotified && this.filterCleanUrl.length > 0) {
-          void this.checkAdFilterSummary(gen, this.filterCleanUrl);
-        }
       }
     };
     ijk.setOnPreparedListener(onPrepared);

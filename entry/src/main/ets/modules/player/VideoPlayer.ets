@@ -181,7 +181,7 @@ export struct VideoPlayer {
     if (!this.adFilterWatchReady || !this.videoUrl || this.castBridge.isCasting()) {
       return;
     }
-    if (!ServerCompat.getInstance().isV3 || !PlayerPlayableUrl.isHttpM3u8(PlayerPlayableUrl.firstUrl(this.videoUrl))) {
+    if (!PlayerPlayableUrl.isHttpM3u8(PlayerPlayableUrl.firstUrl(this.videoUrl))) {
       return;
     }
     if (!this.pageActive) {
@@ -225,7 +225,13 @@ export struct VideoPlayer {
     l.onFinish = () => { if (this.observer) this.observer.handleFinish(); this.pipCoord.syncPlayStatus(false); };
     l.onError = (d) => { this.pipCoord.handleError(); if (this.observer) this.observer.handleError(d); };
     l.onAdFilterFallback = () => {
+      const keepSec = this.state.currentTime > 0
+        ? this.state.currentTime
+        : (this.state.pendingResumeSec > 0 ? this.state.pendingResumeSec : this.initialTime);
       this.resetForAdFilterReload();
+      if (keepSec > 0) {
+        this.state.pendingResumeSec = keepSec;
+      }
       AppToast.show('广告过滤异常，已自动切回原流');
     };
     l.onAdFiltered = (message: string) => {

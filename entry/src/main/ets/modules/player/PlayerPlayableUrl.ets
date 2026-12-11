@@ -1,46 +1,29 @@
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
+import { fileIo } from '@kit.CoreFileKit';
+import { AppOrientation } from '../../common/utils/AppOrientation';
 import { AppSettingsManager } from '../../services/AppSettingsManager';
-import { ServerConfigManager } from '../../services/ServerConfigManager';
-import { ServerCompat } from '../../services/ServerCompat';
+import { M3u8AdFilter } from './M3u8AdFilter';
+import { M3u8TsProbe } from './M3u8TsProbe';
 
 /**
  * 把采集站塞进一条字符串里的多地址，以及只含 EXT-X-STREAM-INF 的主列表，
- * 收成播放器能直接打开的媒体地址。
- * 这个源的主列表把 BANDWIDTH 写成 128，鸿蒙会拒掉唯一一路，或按错误的 RESOLUTION 排画面。
+ * 收成播放器能直接打开的媒体地址；开启去广时在客户端本地清洗 M3U8。
  */
-export interface AdFilterRemovedInfo {
+export interface ClientAdFilterResult {
+  originUrl: string;
+  playUrl: string;
   removedCount: number;
   removedDuration: number;
+  tempFilePath: string;
+  checked: boolean;
+  fetchFailed: boolean;
 }
 
 export class PlayerPlayableUrl {
   private static readonly FETCH_MS: number = 1500;
-
-  static async normalize(raw: string): Promise<string> {
-    console.info(`[VideoLink] 列表解析前: ${raw}`);
-    let current = PlayerPlayableUrl.firstUrl(raw);
-    for (let hop = 0; hop < 2; hop++) {
-      if (!PlayerPlayableUrl.isM3u8(current)) {
-        return current;
-      }
-      const text = await PlayerPlayableUrl.fetchText(current);
-      if (text.length === 0 || text.indexOf('#EXT-X-STREAM-INF') < 0 || text.indexOf('#EXTINF') >= 0) {
-        return current;
-      }
-      const variant = PlayerPlayableUrl.bestVariant(text);
-      if (variant.length === 0) {
-        return current;
-      }
-      const next = PlayerPlayableUrl.resolve(current, variant);
-      if (next === current) {
-        return current;
-      }
-      console.info(`[PlayerPlayableUrl] 主列表改为媒体列表: ${next}`);
-      current = next;
-    }
-    return current;
-  }
+  private static readonly FILTER_FETCH_MS: number = 3500;
+  private static tempSeq: number = 0;
 
   static firstUrl(raw: string): string {
     const text = raw.trim();
@@ -74,18 +57,17 @@ export class PlayerPlayableUrl {
     return path.indexOf('.m3u8') >= 0;
   }
 
-  private static async fetchText(url: string): Promise<string> {
+  private static async fetchText(url: string, timeoutMs: number = PlayerPlayableUrl.FETCH_MS): Promise<string> {
     const client = http.createHttp();
     try {
       const res = await client.request(url, {
         method: http.RequestMethod.GET,
         expectDataType: http.HttpDataType.STRING,
-        connectTimeout: PlayerPlayableUrl.FETCH_MS,
-        readTimeout: PlayerPlayableUrl.FETCH_MS,
+        connectTimeout: timeoutMs,
+        readTimeout: timeoutMs,
         header: {
           'User-Agent': 'Mozilla/5.0 (Mobile; OpenHarmony)',
-          'Accept': '*/*',
-          'Accept-Encoding': 'identity'
+          'Accept': '*/*'
         }
       });
       if (res.responseCode < 200 || res.responseCode >= 300) {
@@ -274,139 +256,92 @@ export class PlayerPlayableUrl {
     return PlayerPlayableUrl.isM3u8(trimmed);
   }
 
-  static wrapAdFilterUrl(rawUrl: string, allowAdFilter: boolean): string {
-    const url = rawUrl.trim();
-    if (!allowAdFilter || url.length === 0) {
-      return url;
-    }
-    if (AppStorage.get<boolean>(AppSettingsManager.STORAGE_KEY_AD_FILTER) !== true) {
-      return url;
-    }
-    if (!ServerCompat.getInstance().isV3 || !PlayerPlayableUrl.isHttpM3u8(url)) {
-      return url;
-    }
-    if (url.indexOf('/hls/clean') >= 0) {
-      return url;
-    }
-    const apiBase = ServerConfigManager.getInstance().getApiBase();
-    if (!apiBase) {
-      return url;
-    }
-    const provideKey = ServerConfigManager.getInstance().getProvideKey();
-    let query = `u=${encodeURIComponent(url)}`;
-    if (provideKey) {
-      query += `&key=${encodeURIComponent(provideKey)}`;
-    }
-    return `${apiBase}/hls/clean?${query}`;
-  }
+  /**
+   * 一次链路内完成“多地址首链提取 + Master->Media 展开 +（开启时）本地 M3U8 广告剔除”，避免双重请求挤占超时预算。
+   */
+  static async preparePlayableSource(raw: string, allowAdFilter: boolean): Promise<ClientAdFilterResult> {
+    const first = PlayerPlayableUrl.firstUrl(raw);
+    const shouldFilter = allowAdFilter &&
+      first.length > 0 &&
+      PlayerPlayableUrl.isHttpM3u8(first) &&
+      AppStorage.get<boolean>(AppSettingsManager.STORAGE_KEY_AD_FILTER) === true;
+    const timeoutMs = shouldFilter ? PlayerPlayableUrl.FILTER_FETCH_MS : PlayerPlayableUrl.FETCH_MS;
 
-  static parseAdFilterRemovedHeader(raw?: string): AdFilterRemovedInfo | undefined {
-    if (!raw) {
-      return undefined;
-    }
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      return undefined;
-    }
-    const parts = trimmed.split(',');
-    const count = Number.parseInt(parts[0].trim(), 10);
-    const dur = parts.length > 1 ? Number.parseFloat(parts[1].trim()) : 0;
-    if (!Number.isFinite(count) || count <= 0) {
-      return undefined;
-    }
-    return {
-      removedCount: count,
-      removedDuration: Number.isFinite(dur) && dur > 0 ? dur : 0,
-    };
-  }
-
-  static formatAdFilterSummary(info: AdFilterRemovedInfo): string {
-    const sec = Math.max(1, Math.round(info.removedDuration));
-    return `已跳过 ${info.removedCount} 段插播广告 · 约 ${sec} 秒`;
-  }
-
-  private static headerValue(header: Object | undefined, targetKey: string): string | undefined {
-    if (!header) {
-      return undefined;
-    }
-    const rec = header as Record<string, Object>;
-    const lowerTarget = targetKey.toLowerCase();
-    const keys = Object.keys(rec);
-    for (let i = 0; i < keys.length; i++) {
-      if (keys[i].toLowerCase() === lowerTarget) {
-        const val = rec[keys[i]];
-        if (typeof val === 'string') {
-          return val;
-        }
-        if (Array.isArray(val) && val.length > 0 && typeof val[0] === 'string') {
-          return val[0];
-        }
-      }
-    }
-    return undefined;
-  }
-
-  private static extractChildCleanUrl(masterContent: string, masterUrl: string): string | undefined {
-    if (masterContent.indexOf('#EXT-X-STREAM-INF') < 0) {
-      return undefined;
-    }
-    const lines = masterContent.split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (line.length === 0 || line.startsWith('#') || line.indexOf('/hls/clean') < 0) {
-        continue;
-      }
-      if (line.startsWith('http://') || line.startsWith('https://')) {
-        return line;
-      }
-      const proto = masterUrl.indexOf('://');
-      const hostStart = proto >= 0 ? proto + 3 : 0;
-      const pathStart = masterUrl.indexOf('/', hostStart);
-      if (line.startsWith('/')) {
-        const origin = pathStart >= 0 ? masterUrl.substring(0, pathStart) : masterUrl;
-        return `${origin}${line}`;
-      }
-      return PlayerPlayableUrl.resolve(masterUrl, line);
-    }
-    return undefined;
-  }
-
-  static async fetchAdFilterSummary(cleanUrl: string): Promise<AdFilterRemovedInfo | undefined> {
-    let current = cleanUrl;
+    let curUrl = first;
+    let text = '';
     for (let hop = 0; hop < 2; hop++) {
-      const client = http.createHttp();
-      try {
-        const res = await client.request(current, {
-          method: http.RequestMethod.GET,
-          expectDataType: http.HttpDataType.STRING,
-          connectTimeout: 2500,
-          readTimeout: 2500,
-          header: {
-            'User-Agent': 'EcoHub-OHOS',
-            'Accept': '*/*',
-          }
-        });
-        if (res.responseCode !== 200) {
-          return undefined;
-        }
-        const info = PlayerPlayableUrl.parseAdFilterRemovedHeader(
-          PlayerPlayableUrl.headerValue(res.header, 'x-adfilter-removed')
-        );
-        if (info) {
-          return info;
-        }
-        const body = typeof res.result === 'string' ? res.result : '';
-        const child = PlayerPlayableUrl.extractChildCleanUrl(body, current);
-        if (!child || child === current) {
-          return undefined;
-        }
-        current = child;
-      } catch (_err) {
-        return undefined;
-      } finally {
-        client.destroy();
+      if (!PlayerPlayableUrl.isM3u8(curUrl)) {
+        break;
       }
+      text = await PlayerPlayableUrl.fetchText(curUrl, timeoutMs);
+      if (text.length === 0 || !M3u8AdFilter.isMasterPlaylist(text)) {
+        break;
+      }
+      const variant = PlayerPlayableUrl.bestVariant(text);
+      if (variant.length === 0) {
+        break;
+      }
+      const next = PlayerPlayableUrl.resolve(curUrl, variant);
+      if (next === curUrl) {
+        break;
+      }
+      curUrl = next;
+      text = '';
     }
-    return undefined;
+
+    const baseResult: ClientAdFilterResult = {
+      originUrl: curUrl,
+      playUrl: curUrl,
+      removedCount: 0,
+      removedDuration: 0,
+      tempFilePath: '',
+      checked: false,
+      fetchFailed: false,
+    };
+    if (!shouldFilter) {
+      return baseResult;
+    }
+    if (text.length === 0 && PlayerPlayableUrl.isM3u8(curUrl)) {
+      text = await PlayerPlayableUrl.fetchText(curUrl, timeoutMs);
+    }
+    if (text.length === 0) {
+      baseResult.fetchFailed = true;
+      return baseResult;
+    }
+    if (!M3u8AdFilter.isVodMediaPlaylist(text)) {
+      return baseResult;
+    }
+
+    try {
+      const cleaned = await M3u8TsProbe.stripWithProbe(text, curUrl, true);
+      baseResult.checked = true;
+      if (cleaned.removedCount <= 0) {
+        return baseResult;
+      }
+      const ctx = AppOrientation.getContext();
+      if (!ctx || !ctx.cacheDir) {
+        return baseResult;
+      }
+      const tempPath = `${ctx.cacheDir}/ecohub_clean_${++PlayerPlayableUrl.tempSeq}.m3u8`;
+      const file = fileIo.openSync(tempPath, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      try {
+        fileIo.writeSync(file.fd, cleaned.content);
+      } finally {
+        fileIo.closeSync(file);
+      }
+      return {
+        originUrl: curUrl,
+        playUrl: tempPath,
+        removedCount: cleaned.removedCount,
+        removedDuration: cleaned.removedDuration,
+        tempFilePath: tempPath,
+        checked: true,
+        fetchFailed: false,
+      };
+    } catch (_err) {
+      baseResult.checked = false;
+      baseResult.fetchFailed = true;
+      return baseResult;
+    }
   }
 }
