@@ -1,29 +1,19 @@
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
-import { fileIo } from '@kit.CoreFileKit';
-import { AppOrientation } from '../../common/utils/AppOrientation';
 import { AppSettingsManager } from '../../services/AppSettingsManager';
-import { M3u8AdFilter } from './M3u8AdFilter';
-import { M3u8TsProbe } from './M3u8TsProbe';
+import { ServerConfigManager } from '../../services/ServerConfigManager';
 
 /**
  * 把采集站塞进一条字符串里的多地址，以及只含 EXT-X-STREAM-INF 的主列表，
- * 收成播放器能直接打开的媒体地址；开启去广时在客户端本地清洗 M3U8。
+ * 收成播放器能直接打开的媒体地址。开启去广时改为云端 /api/hls/clean。
  */
-export interface ClientAdFilterResult {
-  originUrl: string;
+export interface PlayableSource {
   playUrl: string;
-  removedCount: number;
-  removedDuration: number;
-  tempFilePath: string;
-  checked: boolean;
-  fetchFailed: boolean;
+  fallbackUrl: string;
 }
 
 export class PlayerPlayableUrl {
   private static readonly FETCH_MS: number = 1500;
-  private static readonly FILTER_FETCH_MS: number = 3500;
-  private static tempSeq: number = 0;
 
   static firstUrl(raw: string): string {
     const text = raw.trim();
@@ -103,7 +93,7 @@ export class PlayerPlayableUrl {
       if (line.length === 0) {
         continue;
       }
-      if (line.indexOf('#EXT-X-STREAM-INF') === 0) {
+      if (line.toUpperCase().indexOf('#EXT-X-STREAM-INF') === 0) {
         pendingScore = PlayerPlayableUrl.resolutionPixels(line);
         continue;
       }
@@ -256,25 +246,152 @@ export class PlayerPlayableUrl {
     return PlayerPlayableUrl.isM3u8(trimmed);
   }
 
+  private static isMasterPlaylist(text: string): boolean {
+    return /#EXT-X-STREAM-INF\b/i.test(text);
+  }
+
+  private static adFilterOn(): boolean {
+    return AppStorage.get<boolean>(AppSettingsManager.STORAGE_KEY_AD_FILTER) === true;
+  }
+
+  /** 私有化站点把订阅密钥放进 query，播放器拉取子清单时才能通过守卫。 */
+  static cloudCleanUrl(rawUrl: string): string {
+    const manager = ServerConfigManager.getInstance();
+    const apiBase = manager.getApiBase();
+    if (!apiBase || !PlayerPlayableUrl.isHttpM3u8(rawUrl)) {
+      return '';
+    }
+    let clean = `${apiBase}/hls/clean?u=${encodeURIComponent(rawUrl)}`;
+    const key = manager.getProvideKey();
+    if (key.length > 0) {
+      clean += `&key=${encodeURIComponent(key)}`;
+    }
+    return clean;
+  }
+
+  static formatSummary(removedCount: number, removedDuration: number): string {
+    if (removedCount <= 0) {
+      return '广告过滤已开启 · 跳过 0 段广告';
+    }
+    const sec = Math.max(1, Math.round(removedDuration));
+    return `已跳过 ${removedCount} 段插播广告 · 约 ${sec} 秒`;
+  }
+
+  private static headerOf(header: Object | undefined, name: string): string {
+    if (!header) {
+      return '';
+    }
+    const bag = header as Record<string, Object>;
+    const target = name.toLowerCase();
+    const keys = Object.keys(bag);
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() === target) {
+        const raw = bag[keys[i]];
+        if (typeof raw === 'string') {
+          return raw;
+        }
+        if (Array.isArray(raw) && raw.length > 0 && typeof raw[0] === 'string') {
+          return raw[0];
+        }
+      }
+    }
+    return '';
+  }
+
+  private static resolveCleanSubUrl(baseUrl: string, ref: string): string {
+    if (ref.indexOf('http://') === 0 || ref.indexOf('https://') === 0) {
+      return ref;
+    }
+    if (ref.charAt(0) === '/') {
+      const proto = baseUrl.indexOf('://');
+      const hostStart = proto >= 0 ? proto + 3 : 0;
+      const pathStart = baseUrl.indexOf('/', hostStart);
+      const origin = pathStart >= 0 ? baseUrl.substring(0, pathStart) : baseUrl;
+      return origin + ref;
+    }
+    return PlayerPlayableUrl.resolve(baseUrl, ref);
+  }
+
+  private static summaryFromPlaylist(header: string, body: string): string {
+    if (body.indexOf('#EXTM3U') < 0 || PlayerPlayableUrl.isMasterPlaylist(body)) {
+      return '';
+    }
+    if (header.length === 0) {
+      return PlayerPlayableUrl.formatSummary(0, 0);
+    }
+    const comma = header.indexOf(',');
+    const count = Number(comma >= 0 ? header.substring(0, comma) : header);
+    const duration = comma >= 0 ? Number(header.substring(comma + 1)) : 0;
+    if (!Number.isFinite(count) || count < 0) {
+      return PlayerPlayableUrl.formatSummary(0, 0);
+    }
+    return PlayerPlayableUrl.formatSummary(count, Number.isFinite(duration) ? duration : 0);
+  }
+
+  /** 与播放器并行请求同一清洗地址，只读 X-AdFilter-Removed。遇到主清单时继续跟进子清单，失败返回空串。 */
+  static async readCleanSummary(cleanUrl: string): Promise<string> {
+    let currentUrl = cleanUrl;
+    for (let hop = 0; hop < 3; hop++) {
+      const client = http.createHttp();
+      try {
+        const res = await client.request(currentUrl, {
+          method: http.RequestMethod.GET,
+          expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 15000,
+          readTimeout: 20000,
+          header: { 'Accept': '*/*' }
+        });
+        if (res.responseCode < 200 || res.responseCode >= 300) {
+          return '';
+        }
+        const body = PlayerPlayableUrl.bodyText(res.result);
+        const summary = PlayerPlayableUrl.summaryFromPlaylist(
+          PlayerPlayableUrl.headerOf(res.header, 'x-adfilter-removed'),
+          body
+        );
+        if (summary.length > 0) {
+          return summary;
+        }
+        if (!PlayerPlayableUrl.isMasterPlaylist(body)) {
+          return '';
+        }
+        const variant = PlayerPlayableUrl.bestVariant(body);
+        if (variant.length === 0) {
+          return '';
+        }
+        const nextUrl = PlayerPlayableUrl.resolveCleanSubUrl(currentUrl, variant);
+        if (nextUrl.length === 0 || nextUrl === currentUrl) {
+          return '';
+        }
+        currentUrl = nextUrl;
+      } catch (_err) {
+        return '';
+      } finally {
+        client.destroy();
+      }
+    }
+    return '';
+  }
+
   /**
-   * 一次链路内完成“多地址首链提取 + Master->Media 展开 +（开启时）本地 M3U8 广告剔除”，避免双重请求挤占超时预算。
+   * 多地址取首链。去广开启时直接换成云端清洗地址；否则展开主清单到一条媒体地址。
    */
-  static async preparePlayableSource(raw: string, allowAdFilter: boolean): Promise<ClientAdFilterResult> {
+  static async preparePlayableSource(raw: string, allowAdFilter: boolean): Promise<PlayableSource> {
     const first = PlayerPlayableUrl.firstUrl(raw);
-    const shouldFilter = allowAdFilter &&
-      first.length > 0 &&
-      PlayerPlayableUrl.isHttpM3u8(first) &&
-      AppStorage.get<boolean>(AppSettingsManager.STORAGE_KEY_AD_FILTER) === true;
-    const timeoutMs = shouldFilter ? PlayerPlayableUrl.FILTER_FETCH_MS : PlayerPlayableUrl.FETCH_MS;
+    if (allowAdFilter && PlayerPlayableUrl.adFilterOn() && PlayerPlayableUrl.isHttpM3u8(first)) {
+      const clean = PlayerPlayableUrl.cloudCleanUrl(first);
+      if (clean.length > 0) {
+        return { playUrl: clean, fallbackUrl: first };
+      }
+    }
 
     let curUrl = first;
-    let text = '';
     for (let hop = 0; hop < 2; hop++) {
       if (!PlayerPlayableUrl.isM3u8(curUrl)) {
         break;
       }
-      text = await PlayerPlayableUrl.fetchText(curUrl, timeoutMs);
-      if (text.length === 0 || !M3u8AdFilter.isMasterPlaylist(text)) {
+      const text = await PlayerPlayableUrl.fetchText(curUrl, PlayerPlayableUrl.FETCH_MS);
+      if (text.length === 0 || !PlayerPlayableUrl.isMasterPlaylist(text)) {
         break;
       }
       const variant = PlayerPlayableUrl.bestVariant(text);
@@ -286,62 +403,7 @@ export class PlayerPlayableUrl {
         break;
       }
       curUrl = next;
-      text = '';
     }
-
-    const baseResult: ClientAdFilterResult = {
-      originUrl: curUrl,
-      playUrl: curUrl,
-      removedCount: 0,
-      removedDuration: 0,
-      tempFilePath: '',
-      checked: false,
-      fetchFailed: false,
-    };
-    if (!shouldFilter) {
-      return baseResult;
-    }
-    if (text.length === 0 && PlayerPlayableUrl.isM3u8(curUrl)) {
-      text = await PlayerPlayableUrl.fetchText(curUrl, timeoutMs);
-    }
-    if (text.length === 0) {
-      baseResult.fetchFailed = true;
-      return baseResult;
-    }
-    if (!M3u8AdFilter.isVodMediaPlaylist(text)) {
-      return baseResult;
-    }
-
-    try {
-      const cleaned = await M3u8TsProbe.stripWithProbe(text, curUrl, true);
-      baseResult.checked = true;
-      if (cleaned.removedCount <= 0) {
-        return baseResult;
-      }
-      const ctx = AppOrientation.getContext();
-      if (!ctx || !ctx.cacheDir) {
-        return baseResult;
-      }
-      const tempPath = `${ctx.cacheDir}/ecohub_clean_${++PlayerPlayableUrl.tempSeq}.m3u8`;
-      const file = fileIo.openSync(tempPath, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
-      try {
-        fileIo.writeSync(file.fd, cleaned.content);
-      } finally {
-        fileIo.closeSync(file);
-      }
-      return {
-        originUrl: curUrl,
-        playUrl: tempPath,
-        removedCount: cleaned.removedCount,
-        removedDuration: cleaned.removedDuration,
-        tempFilePath: tempPath,
-        checked: true,
-        fetchFailed: false,
-      };
-    } catch (_err) {
-      baseResult.checked = false;
-      baseResult.fetchFailed = true;
-      return baseResult;
-    }
+    return { playUrl: curUrl, fallbackUrl: '' };
   }
 }

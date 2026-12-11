@@ -177,7 +177,7 @@ struct SettingsPage {
                     .fontSize(15)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(AppTheme.TEXT_PRIMARY)
-                  Text('播放时跳过 M3U8 插播广告，直播不生效')
+                  Text('实验性 · 跳过 M3U8 插播广告，可能影响起播速度')
                     .fontSize(12)
                     .fontColor(AppTheme.TEXT_MUTED)
                 }

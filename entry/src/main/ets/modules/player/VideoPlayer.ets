@@ -23,7 +23,6 @@ import { DlnaDevice } from '../../types/DlnaTypes';
 import { PlayerScaleMode } from './PlayerScale';
 
 import { PlayerAv } from './PlayerAv';
-import { PlayerPlayableUrl } from './PlayerPlayableUrl';
 import { PlayerSpeed } from './PlayerSpeed';
 import { ServerCompat } from '../../services/ServerCompat';
 import { AppToast } from '../../common/utils/AppToast';
@@ -102,10 +101,6 @@ export struct VideoPlayer {
   @State private isPipActive: boolean = false;
   @StorageLink('SETTING_PIP_AUTO_START') @Watch('onSettingPipAutoStartChange') private settingPipAutoStart: boolean = true;
   @StorageLink('SETTING_DANMAKU_ENABLED') private danmakuEnabled: boolean = true;
-  @StorageLink('SETTING_AD_FILTER') @Watch('onAdFilterChange') private adFilterEnabled: boolean = false;
-  private openedWithAdFilter: boolean = false;
-  private adFilterWatchReady: boolean = false;
-  private pendingAdFilterReload: boolean = false;
   @State private danmakuStatusText: string = '';
   @State private danmakuStatusTone: string = DanmakuStatusTone.NONE;
   @State private danmakuShortLabel: string = '';
@@ -137,9 +132,7 @@ export struct VideoPlayer {
     this.syncFromState(); this.armHide();
     this.playerAv.setMuted(this.muted || this.volumeIndex <= 0);
     this.playerAv.setSpeedIndex(this.speedIndex);
-    this.openedWithAdFilter = AppStorage.get<boolean>('SETTING_AD_FILTER') === true;
     if (this.videoUrl) { this.armOpenWatch(); this.playerAv.open(this.videoUrl, this.allowAdFilter); }
-    this.adFilterWatchReady = true;
     this.actions.initAudio((v: number, m: boolean) => {
       this.volumeIndex = v; this.muted = m; this.playerAv.setMuted(m);
     }, () => this.castBridge.pushCastVolume());
@@ -173,25 +166,6 @@ export struct VideoPlayer {
   }
   private onSettingPipAutoStartChange(): void { this.pipCoord.setSettingPipAutoStart(this.settingPipAutoStart); }
 
-  private onAdFilterChange(): void {
-    if (!this.allowAdFilter || this.adFilterEnabled === this.openedWithAdFilter) {
-      return;
-    }
-    this.openedWithAdFilter = this.adFilterEnabled;
-    if (!this.adFilterWatchReady || !this.videoUrl || this.castBridge.isCasting()) {
-      return;
-    }
-    if (!PlayerPlayableUrl.isHttpM3u8(PlayerPlayableUrl.firstUrl(this.videoUrl))) {
-      return;
-    }
-    if (!this.pageActive) {
-      this.pendingAdFilterReload = true;
-      return;
-    }
-    AppToast.show(this.adFilterEnabled ? '已开启广告过滤' : '已关闭广告过滤');
-    this.reloadForAdFilter();
-  }
-
   private resetForAdFilterReload(): void {
     const keepPlayRequested = this.state.playRequested || this.state.isPlaying;
     this.state.prepareRetry();
@@ -201,16 +175,9 @@ export struct VideoPlayer {
     this.syncFromState();
   }
 
-  private reloadForAdFilter(): void {
-    this.pendingAdFilterReload = false;
-    this.resetForAdFilterReload();
-    this.remountPlayer();
-  }
-
   private onPrevNextChange(): void { this.pipCoord.syncControls(); }
 
   private handleSourceChange(): void {
-    this.pendingAdFilterReload = false;
     this.pipCoord.handleSourceChange();
     if (this.castBridge.handleSourceChange()) { this.syncCastUi(); return; }
     this.resetPlayState(); this.remountPlayer();
@@ -267,11 +234,6 @@ export struct VideoPlayer {
       if (this.castBridge.isCasting() || this.castConnectedUsn) {
         this.pageWasHidden = false; this.state.stalled = false; this.syncFromState();
         this.castBridge.resumeCastSync(); return;
-      }
-      if (this.pendingAdFilterReload && this.videoUrl && !this.castBridge.isCasting()) {
-        this.pageWasHidden = false;
-        this.reloadForAdFilter();
-        return;
       }
       if (!this.pageWasHidden || !this.videoUrl || this.state.completed || this.state.errorText) return;
       this.pageWasHidden = false; this.state.stalled = false; this.syncFromState();
@@ -628,7 +590,6 @@ export struct VideoPlayer {
           this.scaleLabel = this.actions.scaleCtrl.label(this.state.isPortrait());
         },
         onToggleMute: () => this.toggleMute(false),
-        showAdFilter: this.allowAdFilter,
         onOpenDanmaku: () => this.openDanmakuSheet(),
         onClosed: () => this.actions.speedCtrl.setShowing(false)
       })
