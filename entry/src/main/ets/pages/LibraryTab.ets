@@ -288,7 +288,7 @@ export struct LibraryTab {
       this.headerView()
 
       if (this.loading && !this.ready) {
-        LoadingView({ label: '正在加载片库' })
+        LoadingView({ label: '正在加载片库', fullHeight: true })
           .width('100%')
           .layoutWeight(1)
           .padding({ left: this.leftInset, right: this.rightInset })

@@ -309,7 +309,7 @@ export struct ChartsTab {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.loading) {
-        LoadingView({ label: '正在加载榜单' })
+        LoadingView({ label: '正在加载榜单', fullHeight: true })
           .width('100%')
           .height('100%')
           .padding({ top: this.getHeaderHeight(), left: this.leftInset, right: this.rightInset })

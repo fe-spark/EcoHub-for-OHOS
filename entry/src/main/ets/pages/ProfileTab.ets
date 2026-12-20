@@ -2,9 +2,13 @@ import { FilmApi } from '../api/FilmApi';
 import { BasicConfig } from '../types/FilmModels';
 import { AppTheme } from '../common/constants/AppTheme';
 import { ServerConfigManager } from '../services/ServerConfigManager';
+import { HttpClient } from '../common/network/HttpClient';
+import { AuthUser, authUserDisplayName } from '../common/utils/AuthCookieUtil';
 import { NavUtil } from '../common/utils/NavUtil';
 import { AppIcon } from '../components/common/AppIcon';
 import { SourceGuard } from '../services/SourceGuard';
+import { FavoriteManager } from '../services/FavoriteManager';
+import { HistoryManager } from '../services/HistoryManager';
 import { AppVersionUtil, AppUpdateInfo } from '../common/utils/AppVersionUtil';
 import { AppToast } from '../common/utils/AppToast';
 
@@ -16,12 +20,15 @@ export struct ProfileTab {
     noticeEnabled: false, noticeTitle: '站点公告', noticeContent: '', noticeVersion: '1'
   };
   @State private sourceUrl: string = '';
+  @State private authUser: AuthUser | null = null;
+  @State private isLoggedIn: boolean = false;
   @State private appVersion: string = '1.0.0';
   @State private isCheckingVersion: boolean = false;
   @StorageLink('SHOW_APP_UPDATE_DIALOG') private showUpdateDialog: boolean = false;
   @State private isConfigLoading: boolean = true;
   @State private isLogoLoading: boolean = false;
   @State private logoLoadFailed: boolean = false;
+  private currentLogoUrl: string = '';
   @StorageLink('HAS_APP_UPDATE') private hasAppUpdate: boolean = false;
   @StorageLink('APP_UPDATE_INFO') private updateInfo: AppUpdateInfo = {
     currentVersion: '', latestVersion: '', hasUpdate: false,
@@ -35,11 +42,7 @@ export struct ProfileTab {
       this.appVersion = v;
     }).catch(() => {});
     this.configCb = (config: BasicConfig) => {
-      this.isConfigLoading = false;
-      this.logoLoadFailed = false;
-      this.isLogoLoading = !!(config.logo && config.logo.trim());
-      this.sourceUrl = ServerConfigManager.getInstance().getCachedServerUrl();
-      this.config = config;
+      this.applySiteConfig(config);
     };
     FilmApi.onConfigChange(this.configCb);
     this.loadSiteConfig();
@@ -60,19 +63,120 @@ export struct ProfileTab {
     SourceGuard.offReconnect(this.reconnectCb);
   }
 
+  private applySiteConfig(config: BasicConfig): void {
+    const nextLogoUrl = (config.logo && config.logo.trim())
+      ? ServerConfigManager.getInstance().resolveMediaUrl(config.logo.trim())
+      : '';
+    // 仅在 Logo 地址变化时重置加载态，避免同一 URL 重复下发导致 onComplete 不再触发
+    if (nextLogoUrl !== this.currentLogoUrl) {
+      this.currentLogoUrl = nextLogoUrl;
+      this.logoLoadFailed = false;
+      this.isLogoLoading = nextLogoUrl.length > 0;
+    }
+    this.sourceUrl = ServerConfigManager.getInstance().getCachedServerUrl();
+    this.config = config;
+    this.isConfigLoading = false;
+  }
+
   private async loadSiteConfig(): Promise<void> {
     this.sourceUrl = ServerConfigManager.getInstance().getCachedServerUrl();
-    this.isConfigLoading = true;
+    this.isLoggedIn = ServerConfigManager.getInstance().hasAuthToken();
+    this.authUser = ServerConfigManager.getInstance().getCurrentUser();
+    if (!this.currentLogoUrl) {
+      this.isConfigLoading = true;
+    }
     try {
-      this.config = await FilmApi.getSiteConfig(false);
-      this.logoLoadFailed = false;
-      this.isLogoLoading = !!(this.config.logo && this.config.logo.trim());
+      const cfg = await FilmApi.getSiteConfig(false);
+      this.applySiteConfig(cfg);
+      if (this.isLoggedIn) {
+        try {
+          const fresh = await HttpClient.getInstance().fetchAccountInfo();
+          if (fresh) {
+            this.authUser = fresh;
+            await ServerConfigManager.getInstance().setCurrentUserForOrigin(this.sourceUrl, fresh);
+          }
+        } catch (_e) {
+        }
+      }
     } catch (err) {
       console.error('load site config failed');
       this.isLogoLoading = false;
     } finally {
       this.isConfigLoading = false;
     }
+  }
+
+  private accountLabel(): string {
+    if (!this.isLoggedIn) {
+      return '未登录';
+    }
+    const name = authUserDisplayName(this.authUser);
+    return name || '已登录';
+  }
+
+  private accountSubLabel(): string {
+    if (!this.isLoggedIn) {
+      return '登录后可访问私有站点';
+    }
+    const label = this.accountLabel();
+    if (this.authUser && this.authUser.email && this.authUser.email !== label) {
+      return this.authUser.email;
+    }
+    if (this.authUser && this.authUser.userName && this.authUser.userName !== label) {
+      return this.authUser.userName;
+    }
+    return '';
+  }
+
+  private handleAccountAction(): void {
+    if (!this.isLoggedIn) {
+      try {
+        this.getUIContext().getRouter().pushUrl({
+          url: 'pages/LoginPage',
+          params: {
+            siteName: this.config.siteName || '',
+            siteLogo: ServerConfigManager.getInstance().resolveMediaUrl(this.config.logo || ''),
+            required: 'false'
+          }
+        });
+      } catch (_e) {
+      }
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: '退出登录',
+      message: '确定退出当前站点的账号登录吗？',
+      primaryButton: {
+        value: '退出',
+        fontColor: AppTheme.DANGER,
+        action: () => {
+          HttpClient.getInstance().logout().then(() => {
+            FavoriteManager.resetCache();
+            HistoryManager.resetCache();
+            FilmApi.clearSiteConfig();
+            this.isLoggedIn = false;
+            this.authUser = null;
+            if (this.config.privateAccess) {
+              try {
+                const r = this.getUIContext().getRouter();
+                r.replaceUrl({
+                  url: 'pages/LoginPage',
+                  params: { required: 'true', hint: '已退出登录，请重新登录' }
+                });
+                r.clear();
+              } catch (_e) {
+              }
+              return;
+            }
+            try {
+              AppToast.show('已退出登录');
+            } catch (_e) {
+            }
+          });
+        }
+      },
+      secondaryButton: { value: '取消', action: () => {} }
+    });
   }
 
   private async handleCheckVersion(force: boolean = false): Promise<void> {
@@ -407,6 +511,66 @@ export struct ProfileTab {
         .backgroundColor(AppTheme.BG_ELEVATED)
         .borderRadius(AppTheme.RADIUS_LG)
         .clip(true)
+        .margin({ bottom: AppTheme.SPACE_LG })
+
+        Row() {
+          Row() {
+            if (this.isLoggedIn) {
+              Text(this.accountLabel().substring(0, 1).toUpperCase())
+                .fontSize(15)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(AppTheme.ACCENT)
+            } else {
+              AppIcon({
+                src: $r('sys.symbol.person'),
+                iconSize: 18,
+                color: AppTheme.TEXT_MUTED
+              })
+            }
+          }
+          .width(36)
+          .height(36)
+          .borderRadius(18)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor(this.isLoggedIn ? AppTheme.ACCENT_SOFT : AppTheme.BG_CARD)
+
+          Column() {
+            Text(this.accountLabel())
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(AppTheme.TEXT_PRIMARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.accountSubLabel()) {
+              Text(this.accountSubLabel())
+                .fontSize(12)
+                .fontColor(AppTheme.TEXT_MUTED)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .margin({ top: 2 })
+            }
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          .margin({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_SM })
+
+          Text(this.isLoggedIn ? '退出登录' : '登录账号')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.isLoggedIn ? AppTheme.DANGER : AppTheme.ACCENT)
+            .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+            .borderRadius(AppTheme.RADIUS_PILL)
+            .backgroundColor(this.isLoggedIn ? 'rgba(255, 77, 79, 0.12)' : AppTheme.ACCENT_SOFT)
+            .onClick(() => {
+              this.handleAccountAction();
+            })
+        }
+        .width('100%')
+        .padding({ left: AppTheme.SPACE_LG, right: AppTheme.SPACE_LG, top: 12, bottom: 12 })
+        .alignItems(VerticalAlign.Center)
+        .backgroundColor(AppTheme.BG_ELEVATED)
+        .borderRadius(AppTheme.RADIUS_LG)
+        .border({ width: 0.5, color: 'rgba(255, 255, 255, 0.08)' })
       }
       .width('100%')
       .constraintSize({ maxWidth: AppTheme.CONTENT_MAX_WIDTH })

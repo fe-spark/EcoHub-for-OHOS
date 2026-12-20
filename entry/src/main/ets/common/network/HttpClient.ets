@@ -1,13 +1,20 @@
 import { http } from '@kit.NetworkKit';
-import { deviceInfo } from '@kit.BasicServicesKit';
 import { ServerConfigManager } from '../../services/ServerConfigManager';
 import { ApiEndpoint, ServerCompat } from '../../services/ServerCompat';
 import { QueryParams } from '../utils/QueryParams';
 import { SourceGuard } from '../../services/SourceGuard';
-import { SiteHeartbeat } from '../../services/SiteHeartbeat';
 import { TelemetryReporter } from '../../services/TelemetryReporter';
 import { AppVersionUtil } from '../utils/AppVersionUtil';
 import { Breakpoint } from '../utils/Breakpoint';
+import { deviceInfo } from '@kit.BasicServicesKit';
+import {
+  AuthUser,
+  buildAuthCookieHeader,
+  buildClientDevicePayload,
+  parseAuthUser,
+  parseSetCookieHeaders,
+  readSetCookieHeaders
+} from '../utils/AuthCookieUtil';
 
 export interface ApiResponse {
   code: number;
@@ -33,11 +40,13 @@ interface TrackViewPayload {
 
 export class HttpStatusError extends Error {
   public readonly statusCode: number;
+  public readonly isAuthFailure: boolean;
 
-  constructor(statusCode: number, message: string) {
+  constructor(statusCode: number, message: string, isAuthFailure: boolean = false) {
     super(message);
     this.name = 'HttpStatusError';
     this.statusCode = statusCode;
+    this.isAuthFailure = isAuthFailure;
   }
 }
 
@@ -45,6 +54,17 @@ export interface ConnectionResult {
   ok: boolean;
   message?: string;
   isPrivate?: boolean;
+  needLogin?: boolean;
+  siteName?: string;
+  siteLogo?: string;
+}
+
+export interface LoginResult {
+  ok: boolean;
+  message?: string;
+  authToken?: string;
+  deviceCookie?: string;
+  user?: AuthUser | null;
 }
 
 interface ThrownLike {
@@ -65,6 +85,24 @@ export class HttpClient {
     const msg = (error instanceof Error) ? error.message : `${error}`;
     const lower = msg.toLowerCase();
     return lower.indexOf('503') >= 0 || lower.indexOf('service unavailable') >= 0;
+  }
+
+  public static isSessionInvalidError(error: Object): boolean {
+    if (error instanceof HttpStatusError) {
+      return error.statusCode === 401 || (error.statusCode === 403 && error.isAuthFailure);
+    }
+    return false;
+  }
+
+  public static isPrivateAuthError(error: Object): boolean {
+    if (error instanceof HttpStatusError) {
+      return error.statusCode === 401 || (error.statusCode === 403 && error.isAuthFailure);
+    }
+    const msg = (error instanceof Error) ? error.message : `${error}`;
+    return msg.indexOf('私有化') >= 0 ||
+      msg.indexOf('请先登录') >= 0 ||
+      msg.indexOf('请登录') >= 0 ||
+      msg.indexOf('HTTP 401') >= 0;
   }
 
   private constructor() {
@@ -88,6 +126,29 @@ export class HttpClient {
       HttpClient.instance = new HttpClient();
     }
     return HttpClient.instance;
+  }
+
+  private async buildHeaders(cookieOverride?: string): Promise<Record<string, string>> {
+    const userAgent = await this.resolveUserAgent();
+    const manager = ServerConfigManager.getInstance();
+    let deviceId = '';
+    try {
+      deviceId = await manager.getDeviceId();
+    } catch (_err) {}
+    const header: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'User-Agent': userAgent
+    };
+    if (deviceId) {
+      header['X-Device-Id'] = deviceId;
+      header['Device-Id'] = deviceId;
+    }
+    const cookie = cookieOverride !== undefined ? cookieOverride : manager.authCookieHeader();
+    if (cookie) {
+      header['Cookie'] = cookie;
+    }
+    return header;
   }
 
   public async get(path: string, params?: QueryParams, timeout: number = 15000): Promise<ApiResponse> {
@@ -115,7 +176,40 @@ export class HttpClient {
     }
   }
 
-  public async post(path: string, payload?: Record<string, Object | string | number | boolean>, timeout: number = 15000): Promise<ApiResponse> {
+  public async post(
+    path: string,
+    payload?: Object,
+    timeout: number = 15000,
+    interceptOnAuthFail: boolean = true
+  ): Promise<ApiResponse> {
+    return this.sendWithBody(http.RequestMethod.POST, path, payload, timeout, interceptOnAuthFail);
+  }
+
+  public async put(
+    path: string,
+    payload?: Object,
+    timeout: number = 15000,
+    interceptOnAuthFail: boolean = true
+  ): Promise<ApiResponse> {
+    return this.sendWithBody(http.RequestMethod.PUT, path, payload, timeout, interceptOnAuthFail);
+  }
+
+  public async delete(
+    path: string,
+    payload?: Object,
+    timeout: number = 15000,
+    interceptOnAuthFail: boolean = true
+  ): Promise<ApiResponse> {
+    return this.sendWithBody(http.RequestMethod.DELETE, path, payload, timeout, interceptOnAuthFail);
+  }
+
+  private async sendWithBody(
+    method: http.RequestMethod,
+    path: string,
+    payload?: Object,
+    timeout: number = 15000,
+    interceptOnAuthFail: boolean = true
+  ): Promise<ApiResponse> {
     const manager = ServerConfigManager.getInstance();
     let url = '';
     try {
@@ -127,57 +221,28 @@ export class HttpClient {
       }
       throw new Error('未配置软件源');
     }
+    const requestOrigin = manager.getOrigin();
+    const requestToken = manager.getAuthToken();
     const httpRequest = http.createHttp();
-    const userAgent = await this.resolveUserAgent();
-    let deviceId = '';
-    try {
-      deviceId = await ServerConfigManager.getInstance().getDeviceId();
-    } catch (_err) {}
-    const header: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-      'User-Agent': userAgent
-    };
-    if (deviceId) {
-      header['X-Device-Id'] = deviceId;
-      header['Device-Id'] = deviceId;
-    }
-    const provideKey = ServerConfigManager.getInstance().getProvideKey();
-    if (provideKey) {
-      header['X-Provide-Key'] = provideKey;
-    }
+    const header = await this.buildHeaders();
     try {
       const response = await httpRequest.request(url, {
-        method: http.RequestMethod.POST,
+        method,
         header: header,
-        extraData: payload ? JSON.stringify(payload) : undefined,
+        extraData: payload !== undefined ? JSON.stringify(payload) : undefined,
         expectDataType: http.HttpDataType.STRING,
         connectTimeout: timeout,
         readTimeout: timeout
       });
       httpRequest.destroy();
-      if (response.responseCode === 200) {
-        return JSON.parse(response.result as string) as ApiResponse;
-      }
-      let errMsg = `HTTP ${response.responseCode}`;
-      const rawBody = typeof response.result === 'string' ? response.result : '';
-      try {
-        if (rawBody) {
-          const errBody = JSON.parse(rawBody) as ApiResponse;
-          if (errBody && errBody.msg) {
-            errMsg = errBody.msg;
-          }
-        }
-      } catch (_e) {}
-      this.checkPrivateIntercept(response.responseCode, rawBody, errMsg);
-      this.checkMaintenanceIntercept(response.responseCode, errMsg);
-      if (response.responseCode >= 500 && response.responseCode !== 503) {
-        TelemetryReporter.getInstance().captureError(errMsg, '', 'ohos.api', {
-          'http.status': `${response.responseCode}`,
-          'url': url
-        });
-      }
-      throw new HttpStatusError(response.responseCode, errMsg);
+      return this.handleResponse(
+        response.responseCode,
+        response.result as string,
+        url,
+        interceptOnAuthFail,
+        requestOrigin,
+        requestToken
+      );
     } catch (err) {
       httpRequest.destroy();
       throw HttpClient.wrapError(err);
@@ -225,19 +290,14 @@ export class HttpClient {
       return;
     }
     const httpRequest = http.createHttp();
-    const userAgent = await this.resolveUserAgent();
     let version = '';
     try {
       version = await AppVersionUtil.getVersionName();
     } catch (_err) {}
-
     let deviceId = '';
     try {
       deviceId = await manager.getDeviceId();
     } catch (_err) {}
-
-    const resolvedModel = this.resolveDeviceModel(deviceModel);
-
     const payload: TrackViewPayload = {
       source: 'harmony',
       action: action,
@@ -246,7 +306,7 @@ export class HttpClient {
       resource_cat: resourceCat,
       resource_title: resourceTitle,
       app_version: version,
-      device_model: resolvedModel,
+      device_model: this.resolveDeviceModel(deviceModel),
       device_id: deviceId,
       screen: this.currentScreen()
     };
@@ -255,19 +315,7 @@ export class HttpClient {
       payload.collect_source = station;
     }
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'User-Agent': userAgent
-      };
-      if (deviceId) {
-        headers['X-Device-Id'] = deviceId;
-        headers['Device-Id'] = deviceId;
-      }
-      const provideKey = ServerConfigManager.getInstance().getProvideKey();
-      if (provideKey) {
-        headers['X-Provide-Key'] = provideKey;
-      }
+      const headers = await this.buildHeaders();
       await httpRequest.request(url, {
         method: http.RequestMethod.POST,
         header: headers,
@@ -285,8 +333,6 @@ export class HttpClient {
   private formatConnectionError(error: Object): string {
     const msg = (error instanceof Error) ? error.message : `${error}`;
     const lower = msg.toLowerCase();
-
-    // 1. 服务未启动、网关异常或拒绝连接，统一归为服务错误
     if (lower.indexOf('502') >= 0 ||
         lower.indexOf('503') >= 0 ||
         lower.indexOf('504') >= 0 ||
@@ -299,79 +345,95 @@ export class HttpClient {
         lower.indexOf('connection failed') >= 0) {
       return '服务未启动或网关异常 (服务错误)';
     }
-
-    // 2. 超时
     if (lower.indexOf('timeout') >= 0 || lower.indexOf('timed out') >= 0) {
       return '连接超时，服务可能未启动或网络不可达';
     }
-
-    // 3. 域名解析失败
     if (lower.indexOf('resolve') >= 0 || lower.indexOf('dns') >= 0 || lower.indexOf('host') >= 0) {
       return '无法解析软件源地址，请检查域名或网络';
     }
-
     return msg ? msg : '服务未启动或网关异常 (服务错误)';
   }
 
-  public async testConnection(baseUrl: string): Promise<ConnectionResult> {
+  private normalizeOrigin(baseUrl: string): string {
     const raw = baseUrl ? baseUrl.trim() : '';
     if (!raw) {
+      return '';
+    }
+    const origin = ServerConfigManager.stripApiSuffix(ServerConfigManager.getInstance().normalizeRaw(raw));
+    if (!origin || origin === 'https://' || origin === 'http://') {
+      return '';
+    }
+    return origin;
+  }
+
+  public async testConnection(baseUrl: string): Promise<ConnectionResult> {
+    const origin = this.normalizeOrigin(baseUrl);
+    if (!origin) {
       return { ok: false, message: '请输入有效的软件源地址' };
     }
     const manager = ServerConfigManager.getInstance();
-    const origin = ServerConfigManager.stripApiSuffix(manager.normalizeRaw(baseUrl));
-    if (!origin || origin === 'https://' || origin === 'http://') {
-      return { ok: false, message: '请输入有效的软件源地址' };
-    }
-    const key = ServerConfigManager.extractProvideKey(baseUrl);
+    const saved = manager.readSessionForOrigin(origin);
+    const cookie = buildAuthCookieHeader(saved.authToken, saved.deviceCookie);
     SourceGuard.beginSkip();
     try {
-      const query = key ? `?key=${encodeURIComponent(key)}` : '';
-      // 优先探测专有端点 /api/provide/app，可直接检验私有化与订阅密钥
-      try {
-        const res = await this.send(`${origin}/api/provide/app${query}`, 5000, key);
-        if (res.code === 1 || res.code === 0) {
-          await ServerCompat.getInstance().updateFromProvideApp(res.data as Object, ServerConfigManager.hostScope(origin));
-          return { ok: true };
-        }
-        throw new Error(res.msg || '软件源响应异常');
-      } catch (appErr) {
-        if (HttpClient.isServiceMaintenanceError(appErr as Object)) {
-          return { ok: false, message: '站点系统维护中，请稍后再试' };
-        }
-        const msg = (appErr instanceof Error) ? appErr.message : '';
-        const lower = msg.toLowerCase();
-
-        // 优先拦截 502/504 与拒绝连接等服务错误，防止误判为私有化
-        if (lower.indexOf('502') >= 0 ||
-            lower.indexOf('504') >= 0 ||
-            lower.indexOf('bad gateway') >= 0 ||
-            lower.indexOf('gateway timeout') >= 0 ||
-            lower.indexOf('connection refused') >= 0 ||
-            lower.indexOf('connection reset') >= 0) {
-          return { ok: false, message: this.formatConnectionError(appErr as Object) };
-        }
-
-        // 若服务端明确返回私有化相关报错，向用户明确反馈
-        if (msg.indexOf('私有化') >= 0 || msg.indexOf('订阅密钥') >= 0) {
-          return { ok: false, isPrivate: true, message: msg };
-        }
-
-        // TODO(清理v2兼容): 若 /api/provide/app 返回 404（早期 v2.x 服务端），兜底探测 /api/health 并降级为 v2。
-        // 停止支持 v2.x 时移除此 404 降级分支；服务端 /api/health 现已作为就绪/维护健康检查公开端点长期保留。
-        if (msg.indexOf('404') >= 0) {
-          const healthRes = await this.send(`${origin}/api/health${query}`, 5000, key);
-          if (healthRes.code === 0) {
-            await ServerCompat.getInstance().markFallbackV2(ServerConfigManager.hostScope(origin));
-            return { ok: true };
-          }
-        }
-        if (appErr instanceof Error) {
-          throw appErr;
-        }
-        throw new Error(`${appErr}`);
+      const res = await this.send(`${origin}/api/config/basic`, 5000, cookie, false);
+      if (res.code !== 0 || !res.data || typeof res.data !== 'object') {
+        return { ok: false, message: res.msg || '软件源响应异常' };
       }
-      return { ok: true };
+      const data = res.data as Record<string, Object>;
+      const siteName = `${data['siteName'] ?? ''}`.trim();
+      const rawLogo = `${data['logo'] ?? ''}`.trim();
+      const siteLogo = !rawLogo
+        ? ''
+        : ((rawLogo.indexOf('http://') === 0 || rawLogo.indexOf('https://') === 0)
+          ? rawLogo
+          : (rawLogo.charAt(0) === '/' ? `${origin}${rawLogo}` : `${origin}/${rawLogo}`));
+      const state = data['state'] !== false;
+      const privateAccess = data['privateAccess'] === true;
+      if (!state) {
+        return { ok: false, siteName, siteLogo, message: '站点系统维护中，请稍后再试' };
+      }
+      if (!privateAccess) {
+        if (saved.authToken) {
+          this.fetchAccountInfo(origin, saved.authToken, saved.deviceCookie).then((user: AuthUser | null) => {
+            if (user) {
+              manager.setCurrentUserForOrigin(origin, user);
+            }
+          }).catch(() => {});
+        }
+        return { ok: true, siteName, siteLogo };
+      }
+      if (!saved.authToken) {
+        return {
+          ok: false,
+          isPrivate: true,
+          needLogin: true,
+          siteName,
+          siteLogo,
+          message: '该站点已开启前台需登录访问，请登录账号'
+        };
+      }
+      try {
+        const user = await this.fetchAccountInfo(origin, saved.authToken, saved.deviceCookie);
+        await manager.setCurrentUserForOrigin(origin, user);
+        return { ok: true, isPrivate: true, siteName, siteLogo };
+      } catch (err) {
+        if (HttpClient.isPrivateAuthError(err as Object)) {
+          await manager.clearAuthToken(origin);
+          return {
+            ok: false,
+            isPrivate: true,
+            needLogin: true,
+            siteName,
+            siteLogo,
+            message: '登录状态已失效，请重新登录'
+          };
+        }
+        if (err instanceof Error) {
+          throw err;
+        }
+        throw new Error(`${err}`);
+      }
     } catch (err) {
       if (HttpClient.isServiceMaintenanceError(err as Object)) {
         return { ok: false, message: '站点系统维护中，请稍后再试' };
@@ -382,29 +444,125 @@ export class HttpClient {
     }
   }
 
+  public async login(baseUrl: string, userName: string, password: string, isTablet: boolean = false): Promise<LoginResult> {
+    const origin = this.normalizeOrigin(baseUrl);
+    if (!origin) {
+      return { ok: false, message: '请输入有效的软件源地址' };
+    }
+    const manager = ServerConfigManager.getInstance();
+    const saved = manager.readSessionForOrigin(origin);
+    const cookie = buildAuthCookieHeader('', saved.deviceCookie);
+    const headers = await this.buildHeaders(cookie);
+    const url = `${origin}/api/login`;
+    const httpRequest = http.createHttp();
+    SourceGuard.beginSkip();
+    try {
+      const response = await httpRequest.request(url, {
+        method: http.RequestMethod.POST,
+        header: headers,
+        extraData: JSON.stringify({
+          userName: userName.trim(),
+          password,
+          clientDevice: buildClientDevicePayload(isTablet)
+        }),
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 15000,
+        readTimeout: 15000
+      });
+      const apiRes = this.handleResponse(response.responseCode, response.result as string, url, false, origin, '');
+      if (apiRes.code !== 0) {
+        return { ok: false, message: apiRes.msg || '登录失败，请检查账号或密码' };
+      }
+      const parsed = parseSetCookieHeaders(readSetCookieHeaders(response.header as Object));
+      if (!parsed.authToken) {
+        return { ok: false, message: '登录成功但未收到会话凭据' };
+      }
+      const deviceCookie = parsed.deviceCookie || saved.deviceCookie;
+      let user: AuthUser | null = null;
+      try {
+        user = await this.fetchAccountInfo(origin, parsed.authToken, deviceCookie);
+      } catch (_err) {
+      }
+      return {
+        ok: true,
+        authToken: parsed.authToken,
+        deviceCookie,
+        user
+      };
+    } catch (err) {
+      return { ok: false, message: this.formatConnectionError(err as Object) };
+    } finally {
+      httpRequest.destroy();
+      SourceGuard.endSkip();
+    }
+  }
+
+  public async fetchAccountInfo(
+    origin?: string,
+    authToken?: string,
+    deviceCookie?: string,
+    timeout: number = 8000
+  ): Promise<AuthUser | null> {
+    const manager = ServerConfigManager.getInstance();
+    const targetOrigin = (origin && origin.trim().length > 0) ? this.normalizeOrigin(origin) : manager.getOrigin();
+    if (!targetOrigin) {
+      return null;
+    }
+    const token = authToken !== undefined ? authToken : manager.getAuthToken();
+    if (!token) {
+      return null;
+    }
+    const cookie = buildAuthCookieHeader(token, deviceCookie !== undefined ? deviceCookie : manager.getDeviceCookie());
+    const res = await this.send(`${targetOrigin}/api/account/info`, timeout, cookie, false);
+    if (res.code !== 0 || !res.data || typeof res.data !== 'object') {
+      return null;
+    }
+    return parseAuthUser(res.data as Object);
+  }
+
+  public async logout(): Promise<void> {
+    const manager = ServerConfigManager.getInstance();
+    const origin = manager.getOrigin();
+    if (origin && manager.hasAuthToken()) {
+      const httpRequest = http.createHttp();
+      try {
+        const headers = await this.buildHeaders();
+        await httpRequest.request(`${origin}/api/logout`, {
+          method: http.RequestMethod.POST,
+          header: headers,
+          expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 5000,
+          readTimeout: 5000
+        });
+      } catch (_err) {
+      } finally {
+        httpRequest.destroy();
+      }
+    }
+    await manager.clearAuthToken();
+  }
+
   public async checkPrivateAccessValid(timeout: number = 5000): Promise<boolean> {
     const manager = ServerConfigManager.getInstance();
-    const cachedUrl = manager.getCachedServerUrl();
-    if (!cachedUrl) {
+    const origin = manager.getOrigin();
+    if (!origin) {
       return true;
     }
-    const origin = ServerConfigManager.stripApiSuffix(manager.normalizeRaw(cachedUrl));
-    if (!origin || origin === 'https://' || origin === 'http://') {
-      return true;
-    }
-    const key = manager.getProvideKey();
-    if (!key) {
+    const token = manager.getAuthToken();
+    if (!token) {
       return false;
     }
     try {
-      await this.send(`${origin}/api/provide/app`, timeout, key, false);
+      const user = await this.fetchAccountInfo(origin, token, undefined, timeout);
+      if (user && origin === manager.getOrigin() && token === manager.getAuthToken()) {
+        await manager.setCurrentUserForOrigin(origin, user);
+      }
       return true;
     } catch (err) {
-      if (err instanceof HttpStatusError && (err.statusCode === 401 || err.statusCode === 403)) {
-        return false;
-      }
-      const msg = (err instanceof Error) ? err.message : `${err}`;
-      if (msg.indexOf('私有化') >= 0 || msg.indexOf('订阅密钥') >= 0 || msg.indexOf('HTTP 401') >= 0 || msg.indexOf('HTTP 403') >= 0) {
+      if (HttpClient.isSessionInvalidError(err as Object)) {
+        if (origin === manager.getOrigin() && token === manager.getAuthToken()) {
+          await manager.clearAuthToken(origin);
+        }
         return false;
       }
       return true;
@@ -422,36 +580,80 @@ export class HttpClient {
     }
   }
 
-  private checkPrivateIntercept(statusCode: number, rawBody: string, errMsg: string): void {
-    if (statusCode !== 401 && statusCode !== 403) {
+  private static isBackendAuthFailure(rawBody: string, errMsg: string): boolean {
+    const hasPrivateFlag = rawBody.indexOf('"private_access":true') >= 0 || rawBody.indexOf('"private_access": true') >= 0;
+    if (hasPrivateFlag) {
+      return true;
+    }
+    return errMsg.indexOf('私有化') >= 0 ||
+      errMsg.indexOf('请先登录') >= 0 ||
+      errMsg.indexOf('请登录') >= 0 ||
+      errMsg.indexOf('禁用') >= 0 ||
+      errMsg.indexOf('身份验证信息已失效') >= 0 ||
+      errMsg.indexOf('登录已失效') >= 0;
+  }
+
+  private checkPrivateIntercept(
+    statusCode: number,
+    rawBody: string,
+    errMsg: string,
+    requestOrigin: string,
+    requestToken: string
+  ): void {
+    if (SourceGuard.isSkipping() || (statusCode !== 401 && statusCode !== 403)) {
       return;
     }
-    const hasPrivateFlag = rawBody.indexOf('"private_access":true') >= 0 || rawBody.indexOf('"private_access": true') >= 0;
-    if (hasPrivateFlag || errMsg.indexOf('私有化') >= 0 || errMsg.indexOf('订阅密钥') >= 0) {
-      SourceGuard.intercept();
+    const manager = ServerConfigManager.getInstance();
+    if (requestOrigin !== manager.getOrigin() || requestToken !== manager.getAuthToken()) {
+      return;
+    }
+    if (HttpClient.isBackendAuthFailure(rawBody, errMsg)) {
+      manager.clearAuthToken(requestOrigin).catch(() => {});
+      SourceGuard.intercept(undefined, undefined, 'login');
     }
   }
 
-  private async send(url: string, timeout: number, customKey?: string, interceptOnAuthFail: boolean = true): Promise<ApiResponse> {
-    const httpRequest = http.createHttp();
-    const userAgent = await this.resolveUserAgent();
-    let deviceId = '';
+  private handleResponse(
+    statusCode: number,
+    rawResult: string,
+    url: string,
+    interceptOnAuthFail: boolean,
+    requestOrigin: string,
+    requestToken: string
+  ): ApiResponse {
+    if (statusCode === 200) {
+      return JSON.parse(rawResult) as ApiResponse;
+    }
+    let errMsg = `HTTP ${statusCode}`;
+    const rawBody = typeof rawResult === 'string' ? rawResult : '';
     try {
-      deviceId = await ServerConfigManager.getInstance().getDeviceId();
-    } catch (_err) {}
-    const header: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-      'User-Agent': userAgent
-    };
-    if (deviceId) {
-      header['X-Device-Id'] = deviceId;
-      header['Device-Id'] = deviceId;
+      if (rawBody) {
+        const errBody = JSON.parse(rawBody) as ApiResponse;
+        if (errBody && errBody.msg) {
+          errMsg = errBody.msg;
+        }
+      }
+    } catch (_e) {}
+    const isAuthFailure = HttpClient.isBackendAuthFailure(rawBody, errMsg);
+    if (interceptOnAuthFail) {
+      this.checkPrivateIntercept(statusCode, rawBody, errMsg, requestOrigin, requestToken);
+      this.checkMaintenanceIntercept(statusCode, errMsg);
     }
-    const provideKey = customKey !== undefined ? customKey : ServerConfigManager.getInstance().getProvideKey();
-    if (provideKey) {
-      header['X-Provide-Key'] = provideKey;
+    if (statusCode >= 500 && statusCode !== 503) {
+      TelemetryReporter.getInstance().captureError(errMsg, '', 'ohos.api', {
+        'http.status': `${statusCode}`,
+        'url': url
+      });
     }
+    throw new HttpStatusError(statusCode, errMsg, isAuthFailure);
+  }
+
+  private async send(url: string, timeout: number, cookieOverride?: string, interceptOnAuthFail: boolean = true): Promise<ApiResponse> {
+    const manager = ServerConfigManager.getInstance();
+    const requestOrigin = manager.getOrigin();
+    const requestToken = manager.getAuthToken();
+    const httpRequest = http.createHttp();
+    const header = await this.buildHeaders(cookieOverride);
     try {
       const response = await httpRequest.request(url, {
         method: http.RequestMethod.GET,
@@ -461,30 +663,14 @@ export class HttpClient {
         readTimeout: timeout
       });
       httpRequest.destroy();
-      if (response.responseCode === 200) {
-        return JSON.parse(response.result as string) as ApiResponse;
-      }
-      let errMsg = `HTTP ${response.responseCode}`;
-      const rawBody = typeof response.result === 'string' ? response.result : '';
-      try {
-        if (rawBody) {
-          const errBody = JSON.parse(rawBody) as ApiResponse;
-          if (errBody && errBody.msg) {
-            errMsg = errBody.msg;
-          }
-        }
-      } catch (_e) {}
-      if (interceptOnAuthFail) {
-        this.checkPrivateIntercept(response.responseCode, rawBody, errMsg);
-        this.checkMaintenanceIntercept(response.responseCode, errMsg);
-      }
-      if (response.responseCode >= 500 && response.responseCode !== 503) {
-        TelemetryReporter.getInstance().captureError(errMsg, '', 'ohos.api', {
-          'http.status': `${response.responseCode}`,
-          'url': url
-        });
-      }
-      throw new HttpStatusError(response.responseCode, errMsg);
+      return this.handleResponse(
+        response.responseCode,
+        response.result as string,
+        url,
+        interceptOnAuthFail,
+        requestOrigin,
+        requestToken
+      );
     } catch (err) {
       httpRequest.destroy();
       throw HttpClient.wrapError(err);
@@ -500,31 +686,12 @@ export class HttpClient {
       }
       return err;
     }
-    const thrown = err as ThrownLike;
-    const bits: string[] = [];
-    if (thrown && thrown.name) {
-      bits.push(`${thrown.name}`);
-    }
-    if (thrown && thrown.message) {
-      bits.push(`${thrown.message}`);
-    }
-    if (thrown && thrown.code !== undefined && thrown.code !== null) {
-      bits.push(`code: ${thrown.code}`);
-    }
-    const joined = bits.join(' ');
-    if (joined.indexOf('2300052') >= 0) {
+    const like = err as ThrownLike;
+    const code = like && like.code !== undefined ? `${like.code}` : '';
+    const msg = like && like.message ? like.message : `${err}`;
+    if (code === '2300052' || msg.indexOf('2300052') >= 0) {
       return new Error(emptyBodyHint);
     }
-    if (bits.length > 0) {
-      return new Error(joined);
-    }
-    try {
-      const rawJson = JSON.stringify(err);
-      if (rawJson && rawJson !== '{}' && rawJson !== 'null') {
-        return new Error(rawJson);
-      }
-    } catch (_e) {}
-    const raw = `${err}`;
-    return new Error(raw && raw !== '[object Object]' ? raw : '网络请求失败');
+    return new Error(msg || '网络请求失败');
   }
 }

@@ -7,6 +7,7 @@ export struct EmptyState {
   @Prop subtitle: string = '';
   @Prop icon: Resource = $r('sys.symbol.film');
   @Prop actionText: string = '';
+  @Prop fullHeight: boolean = false;
   onAction?: () => void;
   @BuilderParam action: () => void = this.emptyAction;
 
@@ -44,7 +45,9 @@ export struct EmptyState {
       this.action()
     }
     .width('100%')
+    .height(this.fullHeight ? '100%' : undefined)
     .padding({ top: 24, bottom: 24, left: 24, right: 24 })
+    .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
   }
 }

@@ -1,7 +1,7 @@
 import { MovieUrlInfo, PlaySource } from '../../types/FilmModels';
 import { AppTheme } from '../../common/constants/AppTheme';
 import { AppIcon } from '../common/AppIcon';
-import { EpisodeEntry, PlayEpisodeHelper, PlaySourceStrip } from './PlayGroupBar';
+import { EpisodeEntry, PlayEpisodeHelper } from './PlayGroupBar';
 
 const SHEET_ROW_H = 46;
 const SHEET_WIDE_ROW_H = 56;
@@ -9,7 +9,7 @@ const SHEET_TILE_MIN_H = 38;
 const SHEET_WIDE_TILE_MIN_H = 48;
 
 /**
- * 半屏全部选集弹窗（支持换源、正逆序切换、大集数分组与高密度网格）
+ * 半屏全部选集弹窗（正逆序切换、大集数分组与高密度网格）
  */
 @CustomDialog
 export struct PlayEpisodeSheet {
@@ -21,7 +21,6 @@ export struct PlayEpisodeSheet {
   initReversed: boolean = false;
   isSplit: boolean = false;
   remarks: string = '';
-  onViewSource?: (sourceId: string) => void;
   onSelectEpisode?: (sourceId: string, index: number) => void;
   onReversedChange?: (reversed: boolean) => void;
 
@@ -39,7 +38,6 @@ export struct PlayEpisodeSheet {
 
   private listScroller: Scroller = new Scroller();
   private groupScroller: Scroller = new Scroller();
-  private sourceScroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
     const initialId = this.initViewingSourceId || this.playingSourceId;
@@ -177,43 +175,14 @@ export struct PlayEpisodeSheet {
     });
   }
 
-  private switchSource(sourceId: string): void {
-    if (sourceId === this.viewingSourceId) {
-      return;
-    }
-    this.viewingSourceId = sourceId;
-    this.syncGroupFromPlayingEpisode();
-    this.refreshVisibleCache();
-    if (this.onViewSource) {
-      this.onViewSource(sourceId);
-    }
-    Promise.resolve().then(() => {
-      this.syncSourceBar(true);
-      this.syncGroupBar(true);
-      this.scrollToFocusedEpisode(true);
-    });
-  }
-
-  private syncSourceBar(smooth: boolean): void {
-    if (this.sources.length <= 1) {
-      return;
-    }
-    for (let i = 0; i < this.sources.length; i++) {
-      if (this.sources[i].id === this.viewingSourceId) {
-        try {
-          this.sourceScroller.scrollToIndex(i, smooth, ScrollAlign.CENTER);
-        } catch (_e) {}
-        break;
-      }
-    }
-  }
-
   private syncGroupBar(smooth: boolean): void {
     if (!this.needsGrouping()) {
       return;
     }
     try {
-      this.groupScroller.scrollToIndex(this.groupOf(this.viewingSourceId), smooth, ScrollAlign.CENTER);
+      const idx = this.groupOf(this.viewingSourceId);
+      const xOffset = Math.max(0, idx * 80 - 80);
+      this.groupScroller.scrollTo({ xOffset, yOffset: 0, animation: smooth });
     } catch (_e) {}
   }
 
@@ -407,38 +376,22 @@ export struct PlayEpisodeSheet {
       .alignItems(VerticalAlign.Center)
       .padding({ left: 14, right: 12, top: 12, bottom: 8 })
 
-      // 2. 抽屉内播放源切换（多源时支持直接换源）
-      if (this.sources.length > 1) {
-        Column() {
-          PlaySourceStrip({
-            sources: this.sources,
-            viewingSourceId: this.viewingSourceId,
-            horizontalPadding: 14,
-            sourceScroller: this.sourceScroller,
-            onViewSource: (id: string) => {
-              this.switchSource(id);
-            }
-          })
-        }
-        .margin({ bottom: 8 })
-      }
-
-      // 3. 大选集分段分组胶囊 (>100集时显示)
+      // 2. 大选集分段分组胶囊 (>100集时显示)
       if (this.needsGrouping()) {
-        List({ space: 8, scroller: this.groupScroller }) {
-          ForEach(this.groupIndexesOf(), (index: number) => {
-            ListItem() {
+        Scroll(this.groupScroller) {
+          Row({ space: 8 }) {
+            ForEach(this.groupIndexesOf(), (index: number) => {
               this.groupChip(index, this.episodeList().length)
-            }
-          }, (index: number) => `sheet_group_${this.viewingSourceId}_${this.isReversed}_${index}`)
+            }, (index: number) => `sheet_group_${this.viewingSourceId}_${this.isReversed}_${index}`)
+          }
+          .padding({ left: 12, right: 12 })
+          .alignItems(VerticalAlign.Center)
         }
-        .listDirection(Axis.Horizontal)
-        .alignListItem(ListItemAlign.Center)
+        .scrollable(ScrollDirection.Horizontal)
+        .align(Alignment.Start)
         .scrollBar(BarState.Off)
         .width('100%')
         .height(28)
-        .contentStartOffset(14)
-        .contentEndOffset(14)
         .margin({ bottom: 8 })
       }
 
@@ -470,13 +423,13 @@ export struct PlayEpisodeSheet {
         .scrollBar(BarState.Off)
         .padding({ top: 4, bottom: Math.max(16, this.bottomInset + 8) })
         .onAppear(() => {
-          this.syncSourceBar(false);
           this.syncGroupBar(false);
           this.scrollToFocusedEpisode(false);
         })
       }
     }
     .width('100%')
+    .alignItems(HorizontalAlign.Start)
     .constraintSize({ maxWidth: this.useWideLayout() ? 540 : 1000 })
     .height(this.sheetHeight())
     .backgroundColor(AppTheme.BG_ELEVATED)

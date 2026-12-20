@@ -10,6 +10,7 @@ import { WindowBar } from '../common/utils/WindowBar';
 import { common } from '@kit.AbilityKit';
 import { PageHeader } from '../components/common/PageHeader';
 import { EmptyState } from '../components/common/EmptyState';
+import { LoadingView } from '../components/common/LoadingView';
 import { AppIcon } from '../components/common/AppIcon';
 import { RefreshHint } from '../common/utils/RefreshHint';
 import { Breakpoint } from '../common/utils/Breakpoint';
@@ -20,6 +21,8 @@ import { AppToast } from '../common/utils/AppToast';
 @Component
 struct FavoritePage {
   @State private list: FavoriteItem[] = [];
+  @State private loggedIn: boolean = false;
+  @State private loading: boolean = true;
   @State private refreshing: boolean = false;
   @State private fetchLock: boolean = false;
   @State private topInset: number = 0;
@@ -67,16 +70,42 @@ struct FavoritePage {
     if (this.fetchLock) {
       return;
     }
+    if (!FavoriteManager.isCloud()) {
+      this.loggedIn = false;
+      this.list = [];
+      this.loading = false;
+      this.refreshing = false;
+      if (fromPull) {
+        RefreshHint.succeed();
+      }
+      return;
+    }
+    this.loggedIn = true;
     this.fetchLock = true;
     try {
-      this.list = await FavoriteManager.list();
+      this.list = await FavoriteManager.list(true);
       if (fromPull) {
         RefreshHint.succeed();
       }
     } catch (_e) {
+      try {
+        AppToast.show('读取收藏失败，请稍后重试');
+      } catch (_t) {
+      }
     } finally {
+      this.loading = false;
       this.fetchLock = false;
       this.refreshing = false;
+    }
+  }
+
+  private openLogin(): void {
+    try {
+      this.getUIContext().getRouter().pushUrl({
+        url: 'pages/LoginPage',
+        params: { required: 'false' }
+      });
+    } catch (_e) {
     }
   }
 
@@ -94,6 +123,11 @@ struct FavoritePage {
               AppToast.show('已清空收藏');
             } catch (_e) {
             }
+          }).catch(() => {
+            try {
+              AppToast.show('清空收藏失败，请稍后重试');
+            } catch (_e) {
+            }
           });
         }
       },
@@ -108,10 +142,19 @@ struct FavoritePage {
         AppToast.show('已取消收藏');
       } catch (_e) {
       }
+    }).catch(() => {
+      try {
+        AppToast.show('取消收藏失败，请稍后重试');
+      } catch (_e) {
+      }
+      this.reload(false);
     });
   }
 
   private subInfoText(item: FavoriteItem): string {
+    if (item.unavailable) {
+      return '该影片已不可用，可左滑删除';
+    }
     const parts: string[] = [];
     if (item.cName) {
       parts.push(item.cName);
@@ -153,11 +196,27 @@ struct FavoritePage {
     Column() {
       PageHeader({
         title: '我的收藏',
-        rightText: this.list.length > 0 ? '清空' : '',
+        rightText: this.loggedIn && this.list.length > 0 ? '清空' : '',
         rightTextColor: AppTheme.DANGER,
         onRight: () => this.confirmClear()
       })
 
+      if (this.loading) {
+        LoadingView({ label: '正在加载收藏...', fullHeight: true })
+          .layoutWeight(1)
+      } else if (!this.loggedIn) {
+        EmptyState({
+          title: '登录后查看收藏',
+          subtitle: '登录账号后可跨设备同步你的收藏',
+          icon: $r('sys.symbol.star_fill'),
+          fullHeight: true,
+          actionText: '登录',
+          onAction: (): void => {
+            this.openLogin();
+          }
+        })
+          .layoutWeight(1)
+      } else {
       Refresh({ refreshing: $$this.refreshing }) {
         if (this.list.length === 0) {
           Scroll() {
@@ -194,7 +253,7 @@ struct FavoritePage {
                       Text(item.name)
                         .fontSize(16)
                         .fontWeight(FontWeight.Bold)
-                        .fontColor(AppTheme.TEXT_PRIMARY)
+                        .fontColor(item.unavailable ? AppTheme.TEXT_SECONDARY : AppTheme.TEXT_PRIMARY)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
@@ -239,6 +298,13 @@ struct FavoritePage {
                 .backgroundColor(AppTheme.BG_CARD)
                 .borderRadius(AppTheme.RADIUS_LG)
                 .onClick(() => {
+                  if (item.unavailable) {
+                    try {
+                      AppToast.show('影片已下架');
+                    } catch (_e) {
+                    }
+                    return;
+                  }
                   NavUtil.openPlay(item.id, '', undefined, undefined, '', undefined, item.name);
                 })
               }
@@ -274,6 +340,7 @@ struct FavoritePage {
       })
       .pullToRefresh(!this.fetchLock)
       .layoutWeight(1)
+      }
     }
     .width('100%')
     .height('100%')

@@ -333,6 +333,7 @@ export struct MarkdownView {
               .lineHeight(this.fontSize * 1.45)
           }
           .scrollable(ScrollDirection.Horizontal)
+          .align(Alignment.Start)
           .width('100%')
           .padding(8)
           .backgroundColor('rgba(255, 255, 255, 0.04)')

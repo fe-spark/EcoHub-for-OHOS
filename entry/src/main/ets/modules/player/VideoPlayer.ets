@@ -24,7 +24,6 @@ import { PlayerScaleMode } from './PlayerScale';
 
 import { PlayerAv } from './PlayerAv';
 import { PlayerSpeed } from './PlayerSpeed';
-import { ServerCompat } from '../../services/ServerCompat';
 import { AppToast } from '../../common/utils/AppToast';
 
 @Component
@@ -467,7 +466,7 @@ export struct VideoPlayer {
   }
 
   private canDanmakuNow(): boolean {
-    return this.allowDanmaku && ServerCompat.getInstance().canDanmaku && this.filmId.trim().length > 0;
+    return this.allowDanmaku && this.filmId.trim().length > 0;
   }
 
   private onDanmakuLoadState(next: DanmakuLoadState): void {

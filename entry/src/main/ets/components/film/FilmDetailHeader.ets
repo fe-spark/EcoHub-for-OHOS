@@ -98,6 +98,7 @@ export struct FilmDetailHeader {
   onToggleDanmaku?: () => void;
   onCast?: () => void;
   @State private isFav: boolean = false;
+  @State private canFavorite: boolean = false;
   @State private cleanPlot: string = '';
   @State private scoreText: string = '';
   private detailDialog: CustomDialogController | null = null;
@@ -209,8 +210,9 @@ export struct FilmDetailHeader {
   }
 
   private async syncFavState(): Promise<void> {
+    this.canFavorite = FavoriteManager.isCloud();
     const targetId = this.filmId;
-    if (!targetId) {
+    if (!this.canFavorite || !targetId) {
       this.isFav = false;
       return;
     }
@@ -222,7 +224,7 @@ export struct FilmDetailHeader {
 
   private async handleToggleFavorite(): Promise<void> {
     const targetId = this.filmId;
-    if (!targetId || !this.name) return;
+    if (!FavoriteManager.isCloud() || !targetId || !this.name) return;
     const item: FavoriteItem = {
       id: targetId, name: this.name, picture: this.picture,
       cName: this.descriptor?.cName || '', remarks: this.descriptor?.remarks || '',
@@ -230,14 +232,20 @@ export struct FilmDetailHeader {
       subTitle: this.subTitle, actor: this.actor, director: this.descriptor?.director || '',
       createdAt: Date.now()
     };
-    const next: boolean = await FavoriteManager.toggleFavorite(item);
-    if (this.filmId !== targetId) {
-      return;
-    }
-    this.isFav = next;
     try {
-      AppToast.show(next ? '已加入收藏' : '已取消收藏');
-    } catch (_e) {}
+      const next: boolean = await FavoriteManager.toggleFavorite(item);
+      if (this.filmId !== targetId) {
+        return;
+      }
+      this.isFav = next;
+      try {
+        AppToast.show(next ? '已加入收藏' : '已取消收藏');
+      } catch (_e) {}
+    } catch (_e) {
+      try {
+        AppToast.show('收藏更新失败，请稍后重试');
+      } catch (_t) {}
+    }
   }
 
   build() {
@@ -325,15 +333,17 @@ export struct FilmDetailHeader {
           })
         }
 
-        DetailActionBtn({
-          icon: this.isFav ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'),
-          label: this.isFav ? '已收藏' : '收藏',
-          active: this.isFav,
-          canTap: true,
-          onTap: () => {
-            this.handleToggleFavorite();
-          }
-        })
+        if (this.canFavorite) {
+          DetailActionBtn({
+            icon: this.isFav ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'),
+            label: this.isFav ? '已收藏' : '收藏',
+            active: this.isFav,
+            canTap: true,
+            onTap: () => {
+              this.handleToggleFavorite();
+            }
+          })
+        }
 
         DetailActionBtn({
           icon: $r('sys.symbol.wireless_projection'),

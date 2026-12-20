@@ -457,6 +457,7 @@ export struct PlayerSettingsDialog {
         }
         .width('100%')
         .scrollable(ScrollDirection.Horizontal)
+        .align(Alignment.Start)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
       }

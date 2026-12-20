@@ -5,10 +5,16 @@ export interface ServerConfigRouteParams {
   mode: string;
 }
 
+export interface LoginRouteParams {
+  required: string;
+  hint: string;
+}
+
 export class SourceGuard {
   private static intercepting: boolean = false;
   private static skipCount: number = 0;
   private static listeners: Array<() => void> = [];
+  public static onContinueDefault: (() => void) | null = null;
 
   public static beginSkip(): void {
     SourceGuard.skipCount++;
@@ -40,66 +46,71 @@ export class SourceGuard {
     SourceGuard.listeners = next;
   }
 
-  public static intercept(uiContext?: UIContext, onContinue?: () => void): void {
+  public static intercept(uiContext?: UIContext, onContinue?: () => void, mode: string = 'reconnect'): boolean {
     if (SourceGuard.skipCount > 0 || SourceGuard.intercepting) {
-      return;
+      return false;
     }
     if (!ServerConfigManager.getInstance().getCachedServerUrl()) {
-      return;
+      return false;
     }
     const ctx = uiContext || AppStorage.get<UIContext>('UI_CONTEXT');
     if (!ctx) {
-      return;
+      return false;
     }
     const r = ctx.getRouter();
     if (!r) {
-      return;
+      return false;
     }
     try {
       const state = r.getState();
-      if (state && ((state.path && state.path.indexOf('ServerConfigPage') >= 0) || (state.name && state.name.indexOf('ServerConfigPage') >= 0))) {
-        return;
+      if (state && (
+        (state.path && (state.path.indexOf('ServerConfigPage') >= 0 || state.path.indexOf('LoginPage') >= 0)) ||
+        (state.name && (state.name.indexOf('ServerConfigPage') >= 0 || state.name.indexOf('LoginPage') >= 0))
+      )) {
+        return false;
       }
       // 处于播放页面时采用确认弹窗，不直接抢占全屏观影画面
       const p = (state && state.path) || '';
       const n = (state && state.name) || '';
       if (p.indexOf('PlayPage') >= 0 || n.indexOf('PlayPage') >= 0) {
+        const isLogin = mode === 'login';
+        const handleContinue = () => {
+          SourceGuard.intercepting = false;
+          if (onContinue) {
+            onContinue();
+          } else if (SourceGuard.onContinueDefault) {
+            SourceGuard.onContinueDefault();
+          }
+        };
         SourceGuard.intercepting = true;
         ctx.showAlertDialog({
-          title: '软件源失联',
-          message: '检测到当前软件源连接异常，是否前往重新配置？',
+          title: isLogin ? '登录已失效' : '软件源失联',
+          message: isLogin
+            ? '当前账号登录状态已失效，是否前往重新登录？'
+            : '检测到当前软件源连接异常，是否前往重新配置？',
           autoCancel: false,
-          cancel: () => {
-            SourceGuard.intercepting = false;
-            if (onContinue) {
-              onContinue();
-            }
-          },
+          cancel: handleContinue,
           primaryButton: {
-            value: '更换软件源',
+            value: isLogin ? '重新登录' : '更换软件源',
             fontColor: '#FA8C16',
             action: () => {
-              SourceGuard.doNavigate(ctx);
+              SourceGuard.doNavigate(ctx, mode);
             }
           },
           secondaryButton: {
             value: '继续观看',
-            action: () => {
-              SourceGuard.intercepting = false;
-              if (onContinue) {
-                onContinue();
-              }
-            }
+            action: handleContinue
           }
         });
-        return;
+        return true;
       }
     } catch (_err) {
     }
-    SourceGuard.doNavigate(ctx);
+    SourceGuard.doNavigate(ctx, mode);
+    return true;
   }
 
-  private static doNavigate(ctx: UIContext): void {
+  private static doNavigate(ctx: UIContext, mode: string = 'reconnect'): void {
     const r = ctx.getRouter();
     if (!r) {
       SourceGuard.intercepting = false;
@@ -107,15 +118,28 @@ export class SourceGuard {
     }
     SourceGuard.intercepting = true;
     try {
-      const params: ServerConfigRouteParams = { mode: 'reconnect' };
-      r.pushUrl({
-        url: 'pages/ServerConfigPage',
-        params: params
-      }, (err: Error) => {
-        if (err) {
-          SourceGuard.intercepting = false;
-        }
-      });
+      const targetUrl = mode === 'login' ? 'pages/LoginPage' : 'pages/ServerConfigPage';
+      if (mode === 'login') {
+        const loginParams: LoginRouteParams = { required: 'true', hint: '登录状态已失效，请重新登录' };
+        r.pushUrl({
+          url: targetUrl,
+          params: loginParams
+        }, (err: Error) => {
+          if (err) {
+            SourceGuard.intercepting = false;
+          }
+        });
+      } else {
+        const params: ServerConfigRouteParams = { mode };
+        r.pushUrl({
+          url: targetUrl,
+          params: params
+        }, (err: Error) => {
+          if (err) {
+            SourceGuard.intercepting = false;
+          }
+        });
+      }
     } catch (_err) {
       SourceGuard.intercepting = false;
     }

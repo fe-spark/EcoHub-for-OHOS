@@ -254,19 +254,14 @@ export class PlayerPlayableUrl {
     return AppStorage.get<boolean>(AppSettingsManager.STORAGE_KEY_AD_FILTER) === true;
   }
 
-  /** 私有化站点把订阅密钥放进 query，播放器拉取子清单时才能通过守卫。 */
+  /** 私有化站点鉴权改由请求头 Cookie 携带登录态，不再拼接 query key。 */
   static cloudCleanUrl(rawUrl: string): string {
     const manager = ServerConfigManager.getInstance();
     const apiBase = manager.getApiBase();
     if (!apiBase || !PlayerPlayableUrl.isHttpM3u8(rawUrl)) {
       return '';
     }
-    let clean = `${apiBase}/hls/clean?u=${encodeURIComponent(rawUrl)}`;
-    const key = manager.getProvideKey();
-    if (key.length > 0) {
-      clean += `&key=${encodeURIComponent(key)}`;
-    }
-    return clean;
+    return `${apiBase}/hls/clean?u=${encodeURIComponent(rawUrl)}`;
   }
 
   static formatSummary(removedCount: number, removedDuration: number): string {
@@ -334,12 +329,17 @@ export class PlayerPlayableUrl {
     for (let hop = 0; hop < 3; hop++) {
       const client = http.createHttp();
       try {
+        const headers: Record<string, string> = { 'Accept': '*/*' };
+        const authHeaders = ServerConfigManager.getInstance().authHeadersForUrl(currentUrl);
+        if (authHeaders['Cookie']) {
+          headers['Cookie'] = authHeaders['Cookie'];
+        }
         const res = await client.request(currentUrl, {
           method: http.RequestMethod.GET,
           expectDataType: http.HttpDataType.STRING,
           connectTimeout: 15000,
           readTimeout: 20000,
-          header: { 'Accept': '*/*' }
+          header: headers
         });
         if (res.responseCode < 200 || res.responseCode >= 300) {
           return '';

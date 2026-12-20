@@ -1,19 +1,31 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
-import { ServerCompat } from './ServerCompat';
+import { AuthUser, buildAuthCookieHeader, decodeAuthUser } from '../common/utils/AuthCookieUtil';
 
 const PREF_NAME = 'ecohub_settings';
 const KEY_SERVER_URL = 'server_base_url';
 const KEY_SERVER_HISTORY = 'server_url_history';
 const KEY_DEVICE_ID = 'device_unique_id';
+const KEY_AUTH_TOKEN_PREFIX = 'auth_token';
+const KEY_DEVICE_COOKIE_PREFIX = 'device_cookie';
+const KEY_AUTH_USER_PREFIX = 'auth_user';
 const MAX_SERVER_HISTORY = 10;
+
+export interface SavedAuthSession {
+  authToken: string;
+  deviceCookie: string;
+  user: AuthUser | null;
+}
 
 export class ServerConfigManager {
   private static instance: ServerConfigManager;
   private pref: preferences.Preferences | null = null;
   private cachedUrl: string = '';
   private cachedDeviceId: string = '';
+  private cachedAuthToken: string = '';
+  private cachedDeviceCookie: string = '';
+  private cachedUser: AuthUser | null = null;
   private deviceIdInflight: Promise<string> | null = null;
 
   private constructor() {
@@ -30,9 +42,152 @@ export class ServerConfigManager {
     try {
       this.pref = await preferences.getPreferences(context, PREF_NAME);
       this.cachedUrl = (await this.pref.get(KEY_SERVER_URL, '')) as string;
-      ServerCompat.getInstance().attachPreferences(this.pref, this.storageScope());
+      this.loadSessionFromPrefs(this.storageScope());
     } catch (err) {
       console.error('Failed to get preferences:', JSON.stringify(err));
+    }
+  }
+
+  public getAuthToken(): string {
+    return this.cachedAuthToken;
+  }
+
+  public getDeviceCookie(): string {
+    return this.cachedDeviceCookie;
+  }
+
+  public getCurrentUser(): AuthUser | null {
+    return this.cachedUser;
+  }
+
+  public hasAuthToken(): boolean {
+    return this.cachedAuthToken.length > 0;
+  }
+
+  public authCookieHeader(authTokenOverride?: string, deviceCookieOverride?: string): string {
+    return buildAuthCookieHeader(
+      authTokenOverride !== undefined ? authTokenOverride : this.cachedAuthToken,
+      deviceCookieOverride !== undefined ? deviceCookieOverride : this.cachedDeviceCookie
+    );
+  }
+
+  private scopeKeyFor(prefix: string, scope: string): string {
+    return scope ? `${prefix}@${scope}` : '';
+  }
+
+  private loadSessionFromPrefs(scope: string): void {
+    if (!scope || !this.pref) {
+      this.cachedAuthToken = '';
+      this.cachedDeviceCookie = '';
+      this.cachedUser = null;
+      return;
+    }
+    try {
+      this.cachedAuthToken = (this.pref.getSync(this.scopeKeyFor(KEY_AUTH_TOKEN_PREFIX, scope), '') as string) || '';
+      this.cachedDeviceCookie = (this.pref.getSync(this.scopeKeyFor(KEY_DEVICE_COOKIE_PREFIX, scope), '') as string) || '';
+      const rawUser = (this.pref.getSync(this.scopeKeyFor(KEY_AUTH_USER_PREFIX, scope), '') as string) || '';
+      this.cachedUser = decodeAuthUser(rawUser);
+    } catch (_err) {
+      this.cachedAuthToken = '';
+      this.cachedDeviceCookie = '';
+      this.cachedUser = null;
+    }
+  }
+
+  public readSessionForOrigin(origin: string): SavedAuthSession {
+    const scope = ServerConfigManager.hostScope(ServerConfigManager.stripApiSuffix(this.normalizeRaw(origin)));
+    if (!scope) {
+      return { authToken: '', deviceCookie: '', user: null };
+    }
+    if (scope === this.storageScope()) {
+      return {
+        authToken: this.cachedAuthToken,
+        deviceCookie: this.cachedDeviceCookie,
+        user: this.cachedUser
+      };
+    }
+    if (!this.pref) {
+      return { authToken: '', deviceCookie: '', user: null };
+    }
+    try {
+      const authToken = (this.pref.getSync(this.scopeKeyFor(KEY_AUTH_TOKEN_PREFIX, scope), '') as string) || '';
+      const deviceCookie = (this.pref.getSync(this.scopeKeyFor(KEY_DEVICE_COOKIE_PREFIX, scope), '') as string) || '';
+      const rawUser = (this.pref.getSync(this.scopeKeyFor(KEY_AUTH_USER_PREFIX, scope), '') as string) || '';
+      return { authToken, deviceCookie, user: decodeAuthUser(rawUser) };
+    } catch (_err) {
+      return { authToken: '', deviceCookie: '', user: null };
+    }
+  }
+
+  public async setAuthSessionForOrigin(
+    origin: string,
+    authToken: string,
+    deviceCookie?: string,
+    user?: AuthUser | null
+  ): Promise<void> {
+    const scope = ServerConfigManager.hostScope(ServerConfigManager.stripApiSuffix(this.normalizeRaw(origin)));
+    if (!scope || !this.pref) {
+      return;
+    }
+    try {
+      await this.pref.put(this.scopeKeyFor(KEY_AUTH_TOKEN_PREFIX, scope), authToken);
+      if (deviceCookie && deviceCookie.length > 0) {
+        await this.pref.put(this.scopeKeyFor(KEY_DEVICE_COOKIE_PREFIX, scope), deviceCookie);
+      }
+      if (user) {
+        await this.pref.put(this.scopeKeyFor(KEY_AUTH_USER_PREFIX, scope), JSON.stringify(user));
+      } else {
+        await this.pref.delete(this.scopeKeyFor(KEY_AUTH_USER_PREFIX, scope));
+      }
+      await this.pref.flush();
+    } catch (_err) {
+    }
+    if (scope === this.storageScope()) {
+      this.cachedAuthToken = authToken;
+      if (deviceCookie && deviceCookie.length > 0) {
+        this.cachedDeviceCookie = deviceCookie;
+      }
+      this.cachedUser = user || null;
+    }
+  }
+
+  public async setCurrentUserForOrigin(origin: string, user: AuthUser | null): Promise<void> {
+    const scope = ServerConfigManager.hostScope(ServerConfigManager.stripApiSuffix(this.normalizeRaw(origin)));
+    if (!scope || !this.pref) {
+      return;
+    }
+    try {
+      if (user) {
+        await this.pref.put(this.scopeKeyFor(KEY_AUTH_USER_PREFIX, scope), JSON.stringify(user));
+      } else {
+        await this.pref.delete(this.scopeKeyFor(KEY_AUTH_USER_PREFIX, scope));
+      }
+      await this.pref.flush();
+    } catch (_err) {
+    }
+    if (scope === this.storageScope()) {
+      this.cachedUser = user;
+    }
+  }
+
+  public async clearAuthToken(origin?: string): Promise<void> {
+    const scope = (origin && origin.trim().length > 0)
+      ? ServerConfigManager.hostScope(ServerConfigManager.stripApiSuffix(this.normalizeRaw(origin)))
+      : this.storageScope();
+    if (!scope) {
+      return;
+    }
+    if (this.pref) {
+      try {
+        await this.pref.delete(this.scopeKeyFor(KEY_AUTH_TOKEN_PREFIX, scope));
+        await this.pref.delete(this.scopeKeyFor(KEY_AUTH_USER_PREFIX, scope));
+        await this.pref.flush();
+      } catch (_err) {
+      }
+    }
+    if (scope === this.storageScope()) {
+      this.cachedAuthToken = '';
+      this.cachedUser = null;
     }
   }
 
@@ -45,8 +200,9 @@ export class ServerConfigManager {
     }
     try {
       this.cachedUrl = (await this.pref.get(KEY_SERVER_URL, '')) as string;
+      this.loadSessionFromPrefs(this.storageScope());
       return this.cachedUrl;
-    } catch (err) {
+    } catch (_err) {
       return '';
     }
   }
@@ -141,6 +297,34 @@ export class ServerConfigManager {
     return value;
   }
 
+  public isSameOrigin(url: string): boolean {
+    const origin = this.getOrigin().toLowerCase();
+    if (!origin) {
+      return false;
+    }
+    const target = url.trim().toLowerCase();
+    if (target.indexOf(origin) !== 0) {
+      return false;
+    }
+    if (target.length === origin.length) {
+      return true;
+    }
+    const next = target.charAt(origin.length);
+    return next === '/' || next === '?' || next === '#';
+  }
+
+  /** 仅对同源请求附带登录 Cookie，防止会话凭据泄露给第三方域名。 */
+  public authHeadersForUrl(url: string): Record<string, string> {
+    if (!this.isSameOrigin(url)) {
+      return {};
+    }
+    const cookie = this.authCookieHeader();
+    if (!cookie) {
+      return {};
+    }
+    return { 'Cookie': cookie };
+  }
+
   public getApiBase(): string {
     const origin = this.getOrigin();
     return origin ? `${origin}/api` : '';
@@ -180,7 +364,7 @@ export class ServerConfigManager {
   }
 
   public async addServerHistory(url: string): Promise<void> {
-    const cleanUrl = this.normalizeRaw(url);
+    const cleanUrl = ServerConfigManager.stripApiSuffix(this.normalizeRaw(url));
     if (!cleanUrl || !this.pref) {
       return;
     }
@@ -222,7 +406,7 @@ export class ServerConfigManager {
   }
 
   public async setServerUrl(url: string): Promise<void> {
-    const cleanUrl = this.normalizeRaw(url);
+    const cleanUrl = ServerConfigManager.stripApiSuffix(this.normalizeRaw(url));
     console.info(`[ServerConfig] 切换软件源: ${cleanUrl}`);
     this.cachedUrl = cleanUrl;
     if (!this.pref) {
@@ -232,18 +416,26 @@ export class ServerConfigManager {
       await this.pref.put(KEY_SERVER_URL, cleanUrl);
       await this.pref.flush();
       await this.addServerHistory(cleanUrl);
-      ServerCompat.getInstance().switchHostScope(this.storageScope());
+      this.loadSessionFromPrefs(this.storageScope());
     } catch (_err) {
     }
   }
 
   public async clearServerUrl(): Promise<void> {
+    const scope = this.storageScope();
     this.cachedUrl = '';
+    this.cachedAuthToken = '';
+    this.cachedDeviceCookie = '';
+    this.cachedUser = null;
     if (!this.pref) {
       return;
     }
     try {
       await this.pref.delete(KEY_SERVER_URL);
+      if (scope) {
+        await this.pref.delete(this.scopeKeyFor(KEY_AUTH_TOKEN_PREFIX, scope));
+        await this.pref.delete(this.scopeKeyFor(KEY_AUTH_USER_PREFIX, scope));
+      }
       await this.pref.flush();
     } catch (_err) {
     }
@@ -260,66 +452,7 @@ export class ServerConfigManager {
     return cleanUrl;
   }
 
-  public getProvideKey(): string {
-    return ServerConfigManager.extractProvideKey(this.cachedUrl);
-  }
-
-  public static extractProvideKey(url: string): string {
-    if (!url) {
-      return '';
-    }
-    const queryIndex = url.indexOf('?');
-    if (queryIndex < 0) {
-      return '';
-    }
-    const queryStr = url.substring(queryIndex + 1);
-    const pairs = queryStr.split('&');
-    for (let i = 0; i < pairs.length; i++) {
-      const part = pairs[i];
-      const eq = part.indexOf('=');
-      if (eq > 0) {
-        const k = part.substring(0, eq).trim();
-        if (k === 'key') {
-          return decodeURIComponent(part.substring(eq + 1).trim());
-        }
-      }
-    }
-    return '';
-  }
-
-  public static stripProvideKey(url: string): string {
-    if (!url) {
-      return '';
-    }
-    const queryIndex = url.indexOf('?');
-    if (queryIndex < 0) {
-      return url;
-    }
-    const base = url.substring(0, queryIndex);
-    const queryStr = url.substring(queryIndex + 1);
-    const pairs = queryStr.split('&');
-    const kept: string[] = [];
-    for (let i = 0; i < pairs.length; i++) {
-      const part = pairs[i];
-      const eq = part.indexOf('=');
-      const k = eq > 0 ? part.substring(0, eq).trim() : part.trim();
-      if (k !== 'key') {
-        kept.push(part);
-      }
-    }
-    return kept.length > 0 ? `${base}?${kept.join('&')}` : base;
-  }
-
-  public static buildServerUrl(baseUrl: string, key?: string): string {
-    const cleanBase = ServerConfigManager.stripProvideKey(baseUrl ? baseUrl.trim() : '');
-    const cleanKey = key ? key.trim() : '';
-    if (!cleanKey) {
-      return cleanBase;
-    }
-    const sep = cleanBase.indexOf('?') >= 0 ? '&' : '?';
-    return `${cleanBase}${sep}key=${encodeURIComponent(cleanKey)}`;
-  }
-
+  /** 解析站点根地址（移除查询参数、尾部斜杠与 `/api` 后缀）。 */
   public static stripApiSuffix(url: string): string {
     let base = url.trim();
     const queryIndex = base.indexOf('?');
@@ -327,8 +460,6 @@ export class ServerConfigManager {
       base = base.substring(0, queryIndex);
     }
     base = base.replace(/\/+$/g, '');
-    // 兼容剥离 /api/provide/(app|tvbox|vod), /provide/(app|tvbox|vod) 或 /api 软件源端点，解析出 origin
-    base = base.replace(/\/(api\/)?provide\/(app|tvbox|vod)$/i, '').replace(/\/+$/g, '');
     while (/\/api$/i.test(base)) {
       base = base.replace(/\/api$/i, '').replace(/\/+$/g, '');
     }

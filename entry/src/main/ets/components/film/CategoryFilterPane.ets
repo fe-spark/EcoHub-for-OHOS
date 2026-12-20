@@ -432,7 +432,7 @@ export struct CategoryFilterPane {
           } else if (!this.embedded) {
             this.navHeader()
           }
-          LoadingView({ label: '加载中' }).layoutWeight(1)
+          LoadingView({ label: '加载中', fullHeight: true }).layoutWeight(1)
         } else {
           List({ scroller: this.scroller }) {
             if (this.topHeaderHeight > 0) {

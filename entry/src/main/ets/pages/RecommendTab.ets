@@ -339,7 +339,7 @@ export struct RecommendTab {
     Stack({ alignContent: Alignment.TopStart }) {
       // 1. 主页面滚动区
       if (this.loading) {
-        LoadingView({ label: '正在加载推荐' })
+        LoadingView({ label: '正在加载推荐', fullHeight: true })
           .width('100%')
           .height('100%')
           .padding({

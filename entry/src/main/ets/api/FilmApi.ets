@@ -196,18 +196,11 @@ export class FilmApi {
     return ApiParser.parseFilter(res.data as Object);
   }
 
-  static async getPlayInfo(id: string, playFrom: string = '', episode: number = 0, sid: string = ''): Promise<PlayInfo> {
-    // TODO(清理v2兼容): v2 旧版现场直连参数适配，停止支持 v2.x 后移除
-    if (ServerCompat.getInstance().isV2 && (!id || id === '0') && sid) {
-      return FilmApi.getLivePlayInfo(playFrom, sid, episode);
-    }
+  static async getPlayInfo(id: string, playFrom: string = '', episode: number = 0): Promise<PlayInfo> {
     const params = new QueryParams()
       .set('id', id)
       .set('playFrom', playFrom)
       .set('episode', episode);
-    if (ServerCompat.getInstance().isV2 && sid) {
-      params.set('sid', sid);
-    }
     const res = await HttpClient.getInstance().get(ServerCompat.getInstance().endpoint(ApiEndpoint.PLAY_INFO), params, 20000);
     if (res.code !== 0 || !res.data) {
       throw new Error(res.msg || '播放数据获取失败');
@@ -215,37 +208,9 @@ export class FilmApi {
     return ApiParser.parsePlay(res.data as Object);
   }
 
-  // TODO(清理v2兼容): v2.x 旧版现场播放与相关推荐接口，停止支持 v2.x 后连同 LivePlayPage 一并移除
-  static async getLivePlayInfo(source: string, sid: string, episode: number = 0): Promise<PlayInfo> {
-    const params = new QueryParams()
-      .set('source', source)
-      .set('sid', sid)
-      .set('episode', episode);
-    const res = await HttpClient.getInstance().get(ServerCompat.getInstance().endpoint(ApiEndpoint.LIVE_PLAY_INFO), params, 20000);
-    if (res.code !== 0 || !res.data) {
-      throw new Error(res.msg || '现场播放数据获取失败');
-    }
-    return ApiParser.parsePlay(res.data as Object);
-  }
-
   static async getRelate(id: string): Promise<MovieBasicInfo[]> {
     const params = new QueryParams().set('id', id);
     const res = await HttpClient.getInstance().get(ServerCompat.getInstance().endpoint(ApiEndpoint.RELATED), params);
-    if (res.code !== 0 || !res.data) {
-      return [];
-    }
-    if (Array.isArray(res.data)) {
-      return ApiParser.parseMovies(res.data as Object[]);
-    }
-    return [];
-  }
-
-  static async getLiveRelate(source: string, cid: number | string = 0, sid: number | string = 0): Promise<MovieBasicInfo[]> {
-    const params = new QueryParams()
-      .set('source', source)
-      .set('cid', cid)
-      .set('sid', sid);
-    const res = await HttpClient.getInstance().get(ServerCompat.getInstance().endpoint(ApiEndpoint.LIVE_RELATE), params);
     if (res.code !== 0 || !res.data) {
       return [];
     }
@@ -370,7 +335,7 @@ export class FilmApi {
     animeId: number = 0,
     animeTitle: string = ''
   ): Promise<DanmakuLoadResult> {
-    if (!ServerCompat.getInstance().canDanmaku || !mid || mid.trim().length === 0) {
+    if (!mid || mid.trim().length === 0) {
       console.info('[Danmaku] 当前非 V3 协议或缺少影片ID，跳过请求');
       return { list: [], meta: null };
     }

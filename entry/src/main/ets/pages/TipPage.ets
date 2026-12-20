@@ -143,12 +143,14 @@ struct TipPage {
         .padding({ left: 16, right: 16, top: 8, bottom: 16 })
 
       if (this.loading) {
-        LoadingView({ label: '加载中' })
+        LoadingView({ label: '加载中', fullHeight: true }).layoutWeight(1)
       } else if (this.visibleChannels().length === 0) {
         EmptyState({
           title: '暂未配置赞赏渠道',
-          icon: $r('sys.symbol.gift')
+          icon: $r('sys.symbol.gift'),
+          fullHeight: true
         })
+          .layoutWeight(1)
       } else {
         List({ space: 24 }) {
           ForEach(this.visibleChannels(), (item: TipChannel) => {

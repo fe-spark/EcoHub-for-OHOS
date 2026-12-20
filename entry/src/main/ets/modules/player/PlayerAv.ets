@@ -11,6 +11,7 @@ import {
 } from '@ohos/ijkplayer';
 import { PlayerSpeed } from './PlayerSpeed';
 import { PlayerPlayableUrl } from './PlayerPlayableUrl';
+import { ServerConfigManager } from '../../services/ServerConfigManager';
 
 export class PlayerAvListener {
   onPrepared: (duration: number) => void = (_duration: number) => {};
@@ -176,8 +177,14 @@ export class PlayerAv {
       // 3. 绑定事件监听
       this.bindListeners(ijk, gen);
 
-      // 4. 设置播放源并预加载
+      // 4. 设置播放源并预加载（同源清洗地址自动附带登录 Cookie）
       ijk.setDataSource(playable);
+      const authHeaders = ServerConfigManager.getInstance().authHeadersForUrl(playable);
+      if (authHeaders['Cookie']) {
+        const headerMap = new Map<string, string>();
+        headerMap.set('Cookie', authHeaders['Cookie']);
+        ijk.setDataSourceHeader(headerMap);
+      }
       ijk.setMessageListener();
       ijk.prepareAsync();
     } catch (err) {

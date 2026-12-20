@@ -31,8 +31,18 @@ export class SiteHeartbeat {
       HttpClient.onMaintenance = (hint: string) => {
         FilmApi.notifyMaintenance(hint);
       };
+      SourceGuard.onContinueDefault = () => {
+        SiteHeartbeat.instance.scheduleContinueBackoff();
+      };
     }
     return SiteHeartbeat.instance;
+  }
+
+  public scheduleContinueBackoff(): void {
+    this.consecutiveFailures = 0;
+    if (this.running) {
+      this.scheduleNext(60000);
+    }
   }
 
   private currentProbeInterval(): number {
@@ -146,7 +156,10 @@ export class SiteHeartbeat {
       if (r) {
         try {
           const state = r.getState();
-          if (state && ((state.path && state.path.indexOf('ServerConfigPage') >= 0) || (state.name && state.name.indexOf('ServerConfigPage') >= 0))) {
+          if (state && (
+            (state.path && (state.path.indexOf('ServerConfigPage') >= 0 || state.path.indexOf('LoginPage') >= 0)) ||
+            (state.name && (state.name.indexOf('ServerConfigPage') >= 0 || state.name.indexOf('LoginPage') >= 0))
+          )) {
             if (this.running) {
               this.scheduleNext(HEARTBEAT_INTERVAL_MS);
             }
@@ -192,13 +205,14 @@ export class SiteHeartbeat {
           return;
         }
         if (!authOk) {
-          authBlocked = true;
-          SourceGuard.intercept(undefined, () => {
-            this.consecutiveFailures = 0;
-            if (this.running) {
-              this.scheduleNext(60000);
-            }
-          });
+          const handled = SourceGuard.intercept(undefined, () => {
+            this.scheduleContinueBackoff();
+          }, 'login');
+          if (handled) {
+            authBlocked = true;
+            return;
+          }
+          this.scheduleContinueBackoff();
           return;
         }
       }
@@ -261,6 +275,7 @@ export class SiteHeartbeat {
         const n = state.name || '';
         // 处于配置源页面或开屏引导页时，不强行打断操作
         if (p.indexOf('ServerConfigPage') >= 0 || n.indexOf('ServerConfigPage') >= 0 ||
+            p.indexOf('LoginPage') >= 0 || n.indexOf('LoginPage') >= 0 ||
             p.indexOf('SplashPage') >= 0 || n.indexOf('SplashPage') >= 0) {
           return;
         }

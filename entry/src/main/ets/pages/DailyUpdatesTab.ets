@@ -297,7 +297,7 @@ export struct DailyUpdatesTab {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.loading && !this.ready) {
-        LoadingView({ label: '正在加载今日更新' })
+        LoadingView({ label: '正在加载今日更新', fullHeight: true })
           .width('100%')
           .height('100%')
           .padding({

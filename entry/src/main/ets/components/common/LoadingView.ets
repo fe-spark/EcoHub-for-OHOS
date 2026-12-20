@@ -3,6 +3,7 @@ import { AppTheme } from '../../common/constants/AppTheme';
 @Component
 export struct LoadingView {
   @Prop label: string = '加载中...';
+  @Prop fullHeight: boolean = false;
 
   build() {
     Column() {
@@ -16,7 +17,9 @@ export struct LoadingView {
         .margin({ top: 12 })
     }
     .width('100%')
-    .padding({ top: 80, bottom: 80 })
+    .height(this.fullHeight ? '100%' : undefined)
+    .padding(this.fullHeight ? 0 : { top: 80, bottom: 80 })
+    .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
   }
 }
