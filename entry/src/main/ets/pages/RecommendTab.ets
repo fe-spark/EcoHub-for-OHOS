@@ -23,6 +23,7 @@ export struct RecommendTab {
   onOpenCharts?: () => void;
   @Prop siteName: string = 'EcoHub';
   @Prop isActive: boolean = true;
+  @Prop bottomClearance: number = 0;
   @State private banners: BannerItem[] = [];
   @State private sections: HomeSection[] = [];
   @State private dailyFilms: MovieBasicInfo[] = [];
@@ -412,7 +413,7 @@ export struct RecommendTab {
             }, (section: HomeSection, index: number) => `sec_${section.id || section.nav.id}_${index}_${this.reloadToken}`)
           }
           .width('100%')
-          .padding({ bottom: 0 })
+          .padding({ bottom: this.bottomClearance })
         }
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.None)

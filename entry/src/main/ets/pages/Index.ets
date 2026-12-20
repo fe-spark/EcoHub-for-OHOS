@@ -8,6 +8,7 @@ import { AppTheme } from '../common/constants/AppTheme';
 import { RecommendTab } from './RecommendTab';
 import { ChartsTab } from './ChartsTab';
 import { LibraryTab } from './LibraryTab';
+import { LiveTab } from './LiveTab';
 import { ProfileTab } from './ProfileTab';
 import { AppIcon } from '../components/common/AppIcon';
 import { NavUtil } from '../common/utils/NavUtil';
@@ -20,10 +21,18 @@ import { VersionUpdateDialog } from '../components/dialogs/VersionUpdateDialog';
 import { ClipboardSniffer } from '../common/utils/ClipboardSniffer';
 import { AppToast } from '../common/utils/AppToast';
 
+enum MainTabId {
+  RECOMMEND = 0,
+  CHARTS = 1,
+  LIBRARY = 2,
+  LIVE = 3,
+  PROFILE = 4,
+}
+
 @Entry
 @Component
 struct Index {
-  @State currentTabIndex: number = 0;
+  @State currentTab: MainTabId = MainTabId.RECOMMEND;
   @State siteName: string = 'EcoHub';
   @State siteOpen: boolean = true;
   @State siteHint: string = '';
@@ -38,7 +47,7 @@ struct Index {
   };
   private hasDismissedNotice: boolean = false;
   private currentNoticeKey: string = '';
-  @State private tabReady: boolean[] = [true, false, false, false];
+  @State private tabReady: boolean[] = [true, false, false, false, false];
   @State private libraryTargetPid: number = 0;
   @State private libraryTargetCategory: string = '';
   @State private libraryTargetToken: number = 0;
@@ -54,20 +63,53 @@ struct Index {
   private reconnectCb: () => void = () => {};
   private configCb: (config: BasicConfig) => void = () => {};
 
-  private selectTab(index: number): void {
-    this.currentTabIndex = index;
-    if (!this.tabReady[index]) {
-      const next: boolean[] = [this.tabReady[0], this.tabReady[1], this.tabReady[2], this.tabReady[3]];
-      next[index] = true;
+  private selectTab(tab: MainTabId): void {
+    this.currentTab = tab;
+    const idx = tab as number;
+    if (!this.tabReady[idx]) {
+      const next: boolean[] = this.tabReady.slice();
+      next[idx] = true;
       this.tabReady = next;
     }
+  }
+
+  @Builder
+  tabItem(tab: MainTabId, label: string, icon: Resource, iconActive: Resource, hasBadge: boolean = false) {
+    Column() {
+      Stack({ alignContent: Alignment.TopEnd }) {
+        AppIcon({
+          src: this.currentTab === tab ? iconActive : icon,
+          iconSize: 22,
+          color: this.currentTab === tab ? AppTheme.ACCENT : AppTheme.TEXT_MUTED
+        })
+        if (hasBadge) {
+          Column()
+            .width(8)
+            .height(8)
+            .borderRadius(4)
+            .backgroundColor(AppTheme.DANGER)
+            .margin({ top: -2, right: -4 })
+        }
+      }
+      Text(label)
+        .fontSize(10)
+        .fontWeight(this.currentTab === tab ? FontWeight.Bold : FontWeight.Regular)
+        .fontColor(this.currentTab === tab ? AppTheme.ACCENT : AppTheme.TEXT_MUTED)
+        .margin({ top: 4 })
+    }
+    .layoutWeight(1)
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .onClick(() => {
+      this.selectTab(tab);
+    })
   }
 
   private openLibrary(pid: number, category: string = ''): void {
     this.libraryTargetPid = pid > 0 ? pid : 0;
     this.libraryTargetCategory = pid > 0 ? category : '';
     this.libraryTargetToken = this.libraryTargetToken + 1;
-    this.selectTab(2);
+    this.selectTab(MainTabId.LIBRARY);
   }
 
   private async checkNotice(config: BasicConfig): Promise<void> {
@@ -250,38 +292,6 @@ struct Index {
     this.ready = true;
   }
 
-  @Builder
-  tabItem(index: number, label: string, icon: Resource, iconActive: Resource, hasBadge: boolean = false) {
-    Column() {
-      Stack({ alignContent: Alignment.TopEnd }) {
-        AppIcon({
-          src: this.currentTabIndex === index ? iconActive : icon,
-          iconSize: 22,
-          color: this.currentTabIndex === index ? AppTheme.ACCENT : AppTheme.TEXT_MUTED
-        })
-        if (hasBadge) {
-          Column()
-            .width(8)
-            .height(8)
-            .borderRadius(4)
-            .backgroundColor(AppTheme.DANGER)
-            .margin({ top: -2, right: -4 })
-        }
-      }
-      Text(label)
-        .fontSize(10)
-        .fontWeight(this.currentTabIndex === index ? FontWeight.Bold : FontWeight.Regular)
-        .fontColor(this.currentTabIndex === index ? AppTheme.ACCENT : AppTheme.TEXT_MUTED)
-        .margin({ top: 4 })
-    }
-    .layoutWeight(1)
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
-    .onClick(() => {
-      this.selectTab(index);
-    })
-  }
-
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column() {
@@ -384,10 +394,10 @@ struct Index {
           .padding({ left: 24 + this.leftInset, right: 24 + this.rightInset, top: 24, bottom: this.bottomInset + 24 })
         } else {
           Stack() {
-            if (this.tabReady[0]) {
+            if (this.tabReady[MainTabId.RECOMMEND]) {
               RecommendTab({
                 siteName: this.siteName,
-                isActive: this.currentTabIndex === 0,
+                isActive: this.currentTab === MainTabId.RECOMMEND,
                 onOpenSearch: () => {
                   NavUtil.openSearch();
                 },
@@ -395,14 +405,14 @@ struct Index {
                   this.openLibrary(pid, category || '');
                 },
                 onOpenCharts: () => {
-                  this.selectTab(1);
+                  this.selectTab(MainTabId.CHARTS);
                 }
               })
-                .visibility(this.currentTabIndex === 0 ? Visibility.Visible : Visibility.Hidden)
-                .hitTestBehavior(this.currentTabIndex === 0 ? HitTestMode.Default : HitTestMode.None)
-                .zIndex(this.currentTabIndex === 0 ? 1 : 0)
+                .visibility(this.currentTab === MainTabId.RECOMMEND ? Visibility.Visible : Visibility.Hidden)
+                .hitTestBehavior(this.currentTab === MainTabId.RECOMMEND ? HitTestMode.Default : HitTestMode.None)
+                .zIndex(this.currentTab === MainTabId.RECOMMEND ? 1 : 0)
             }
-            if (this.tabReady[1]) {
+            if (this.tabReady[MainTabId.CHARTS]) {
               ChartsTab({
                 onOpenSearch: () => {
                   NavUtil.openSearch();
@@ -411,30 +421,36 @@ struct Index {
                   this.openLibrary(pid);
                 }
               })
-                .visibility(this.currentTabIndex === 1 ? Visibility.Visible : Visibility.Hidden)
-                .hitTestBehavior(this.currentTabIndex === 1 ? HitTestMode.Default : HitTestMode.None)
-                .zIndex(this.currentTabIndex === 1 ? 1 : 0)
+                .visibility(this.currentTab === MainTabId.CHARTS ? Visibility.Visible : Visibility.Hidden)
+                .hitTestBehavior(this.currentTab === MainTabId.CHARTS ? HitTestMode.Default : HitTestMode.None)
+                .zIndex(this.currentTab === MainTabId.CHARTS ? 1 : 0)
             }
-            if (this.tabReady[2]) {
+            if (this.tabReady[MainTabId.LIBRARY]) {
               LibraryTab({
                 targetPid: this.libraryTargetPid,
                 targetCategory: this.libraryTargetCategory,
                 targetToken: this.libraryTargetToken,
-                isActive: this.currentTabIndex === 2,
+                isActive: this.currentTab === MainTabId.LIBRARY,
                 onOpenSearch: () => {
                   NavUtil.openSearch();
                 }
               })
-                .visibility(this.currentTabIndex === 2 ? Visibility.Visible : Visibility.Hidden)
-                .hitTestBehavior(this.currentTabIndex === 2 ? HitTestMode.Default : HitTestMode.None)
-                .zIndex(this.currentTabIndex === 2 ? 1 : 0)
+                .visibility(this.currentTab === MainTabId.LIBRARY ? Visibility.Visible : Visibility.Hidden)
+                .hitTestBehavior(this.currentTab === MainTabId.LIBRARY ? HitTestMode.Default : HitTestMode.None)
+                .zIndex(this.currentTab === MainTabId.LIBRARY ? 1 : 0)
             }
-            if (this.tabReady[3]) {
+            if (this.tabReady[MainTabId.LIVE]) {
+              LiveTab()
+                .visibility(this.currentTab === MainTabId.LIVE ? Visibility.Visible : Visibility.Hidden)
+                .hitTestBehavior(this.currentTab === MainTabId.LIVE ? HitTestMode.Default : HitTestMode.None)
+                .zIndex(this.currentTab === MainTabId.LIVE ? 1 : 0)
+            }
+            if (this.tabReady[MainTabId.PROFILE]) {
               ProfileTab()
                 .padding({ top: this.topInset, left: this.leftInset, right: this.rightInset })
-                .visibility(this.currentTabIndex === 3 ? Visibility.Visible : Visibility.Hidden)
-                .hitTestBehavior(this.currentTabIndex === 3 ? HitTestMode.Default : HitTestMode.None)
-                .zIndex(this.currentTabIndex === 3 ? 1 : 0)
+                .visibility(this.currentTab === MainTabId.PROFILE ? Visibility.Visible : Visibility.Hidden)
+                .hitTestBehavior(this.currentTab === MainTabId.PROFILE ? HitTestMode.Default : HitTestMode.None)
+                .zIndex(this.currentTab === MainTabId.PROFILE ? 1 : 0)
             }
           }
           .width('100%')
@@ -442,10 +458,11 @@ struct Index {
 
           Column() {
             Row() {
-              this.tabItem(0, '推荐', $r('sys.symbol.house'), $r('sys.symbol.house_fill'))
-              this.tabItem(1, '榜单', $r('sys.symbol.flame'), $r('sys.symbol.flame_fill'))
-              this.tabItem(2, '片库', $r('sys.symbol.film'), $r('sys.symbol.play_square_stack_fill'))
-              this.tabItem(3, '我的', $r('sys.symbol.person'), $r('sys.symbol.person_fill'), this.hasAppUpdate)
+              this.tabItem(MainTabId.RECOMMEND, '推荐', $r('sys.symbol.house'), $r('sys.symbol.house_fill'))
+              this.tabItem(MainTabId.CHARTS, '榜单', $r('sys.symbol.flame'), $r('sys.symbol.flame_fill'))
+              this.tabItem(MainTabId.LIBRARY, '片库', $r('sys.symbol.film'), $r('sys.symbol.play_square_stack_fill'))
+              this.tabItem(MainTabId.LIVE, '直播', $r('sys.symbol.play_circle'), $r('sys.symbol.play_circle_fill'))
+              this.tabItem(MainTabId.PROFILE, '我的', $r('sys.symbol.person'), $r('sys.symbol.person_fill'), this.hasAppUpdate)
             }
             .width('100%')
             .height(AppTheme.TAB_HEIGHT)

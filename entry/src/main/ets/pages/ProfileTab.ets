@@ -14,6 +14,7 @@ import { AppToast } from '../common/utils/AppToast';
 
 @Component
 export struct ProfileTab {
+  @Prop bottomClearance: number = 0;
   @State private config: BasicConfig = {
     siteName: 'EcoHub', siteUrl: '', logo: '', keyword: '', describe: '', state: true, hint: '',
     tipEnabled: false, tipTitle: '赞赏支持', tipMessage: '', tipChannels: [],
@@ -574,7 +575,7 @@ export struct ProfileTab {
       }
       .width('100%')
       .constraintSize({ maxWidth: AppTheme.CONTENT_MAX_WIDTH })
-      .padding({ left: AppTheme.SPACE_LG, right: AppTheme.SPACE_LG, bottom: AppTheme.SPACE_LG })
+      .padding({ left: AppTheme.SPACE_LG, right: AppTheme.SPACE_LG, bottom: AppTheme.SPACE_LG + this.bottomClearance })
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')

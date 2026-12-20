@@ -108,6 +108,16 @@ export class NavUtil {
     }
   }
 
+  static openLivePlay(uiContext?: UIContext): void {
+    try {
+      const r = NavUtil.getRouter(uiContext);
+      if (r) {
+        r.pushUrl({ url: 'pages/LivePlayPage' });
+      }
+    } catch (_e) {
+    }
+  }
+
   static openFilter(pid: string | number, category: string = '', sort: string = '', uiContext?: UIContext): void {
     const params: FilterRouteParams = {
       Pid: `${pid}`,

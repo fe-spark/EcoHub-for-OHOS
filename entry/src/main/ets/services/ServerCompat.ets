@@ -10,6 +10,7 @@ export enum ApiEndpoint {
   HOT_KEYWORDS,
   STATS_VIEW,
   DANMAKU,
+  LIVE_CHANNELS,
 }
 
 /** 服务端接口路径映射。 */
@@ -49,6 +50,8 @@ export class ServerCompat {
         return '/stats/view';
       case ApiEndpoint.DANMAKU:
         return '/film/danmaku';
+      case ApiEndpoint.LIVE_CHANNELS:
+        return '/live/channels';
     }
   }
 }

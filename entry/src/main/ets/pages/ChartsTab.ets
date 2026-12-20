@@ -26,6 +26,7 @@ interface ChartTabGroup {
 export struct ChartsTab {
   onOpenSearch?: () => void;
   onOpenLibrary?: (pid: number) => void;
+  @Prop bottomClearance: number = 0;
   @State private sections: HomeSection[] = [];
   @State private loading: boolean = true;
   @State private refreshing: boolean = false;
@@ -363,6 +364,7 @@ export struct ChartsTab {
             })
           }
           .width('100%')
+          .padding({ bottom: this.bottomClearance })
           .alignItems(HorizontalAlign.Start)
         }
         .scrollBar(BarState.Off)

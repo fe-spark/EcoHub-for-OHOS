@@ -23,6 +23,7 @@ export struct LibraryTab {
   @Prop targetCategory: string = '';
   @Prop @Watch('onTargetChange') targetToken: number = 0;
   @Prop isActive: boolean = true;
+  @Prop bottomClearance: number = 0;
 
   @State private tabs: LibraryTabChip[] = [];
   @State private selectedPid: number = 0;
@@ -333,6 +334,7 @@ export struct LibraryTab {
           isActive: this.isActive,
           topHeaderHeight: 0,
           embedded: true,
+          bottomClearance: this.bottomClearance,
           onReset: () => {
             this.selectedCategory = '';
             this.tabsCollapsed = false;

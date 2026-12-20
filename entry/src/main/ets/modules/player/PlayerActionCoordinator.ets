@@ -31,6 +31,7 @@ export interface PlayerActionHost {
   onPip?: () => void;
   onDanmakuTap?: () => void;
   isCasting: () => boolean;
+  isLive?: () => boolean;
   canPlay: () => boolean;
   isPlaying: () => boolean;
   isReady: () => boolean;
@@ -137,10 +138,12 @@ export class PlayerActionCoordinator {
       onRetry: () => host.retry(),
       onErrorDetail: () => host.showErrorDetail(),
       onSeekBack: () => {
+        if (host.isLive && host.isLive()) return;
         host.seekTo(host.getCurrentTime() - PlayerActionCoordinator.SEEK_STEP_SEC);
         host.pulseHud();
       },
       onSeekForward: () => {
+        if (host.isLive && host.isLive()) return;
         host.seekTo(host.getCurrentTime() + PlayerActionCoordinator.SEEK_STEP_SEC);
         host.pulseHud();
       },
@@ -185,7 +188,7 @@ export class PlayerActionCoordinator {
         }
       },
       onLongPress: () => {
-        if (host.isCasting()) return;
+        if (host.isCasting() || (host.isLive && host.isLive())) return;
         if (this.speedCtrl.beginFastForward(host.canPlay(), host.isPlaying())) {
           host.setLongPressing(true);
           host.setSpeed(this.speedCtrl.index, this.speedCtrl.label);
@@ -206,7 +209,8 @@ export class PlayerActionCoordinator {
         this.gestures.start(e, host.canPlay(), false, host.getCurrentTime(), host.getPlayerW(), host.getContext(), topInset);
       },
       onPanMove: (e: GestureEvent) => {
-        const res = this.gestures.move(e, false, host.fullNow(), host.getDuration(), host.getPlayerW(), host.getPlayerH());
+        const dur = host.isLive && host.isLive() ? 0 : host.getDuration();
+        const res = this.gestures.move(e, false, host.fullNow(), dur, host.getPlayerW(), host.getPlayerH());
         if (!res) return;
         if (res.mode === 2 && res.time !== undefined) {
           if (this.seekGesture !== this.playEpoch) this.seekGesture = this.playEpoch;

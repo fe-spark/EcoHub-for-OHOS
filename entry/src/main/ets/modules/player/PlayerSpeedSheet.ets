@@ -8,6 +8,7 @@ export struct PlayerSpeedSheet {
   @Prop speedLabel: string = '1.0x';
   @Prop scaleMode: number = PlayerScaleMode.FIT;
   @Prop isPortrait: boolean = false;
+  @Prop isLive: boolean = false;
   @Prop muted: boolean = false;
   @Prop canDanmaku: boolean = false;
   @Prop danmakuEnabled: boolean = true;
@@ -38,6 +39,7 @@ export struct PlayerSpeedSheet {
         speedLabel: this.speedLabel,
         scaleMode: this.scaleMode,
         isPortrait: this.isPortrait,
+        isLive: this.isLive,
         muted: this.muted,
         canDanmaku: this.canDanmaku,
         danmakuEnabled: this.danmakuEnabled,
