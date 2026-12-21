@@ -250,6 +250,8 @@ export interface HistoryItem {
   currentTime: number;
   duration: number;
   timeStamp: number;
+  revision?: string;
+  unavailable?: boolean;
 }
 
 export interface SearchSourceTab {
@@ -278,4 +280,5 @@ export interface FavoriteItem {
   actor?: string;
   director?: string;
   createdAt: number;
+  unavailable?: boolean;
 }

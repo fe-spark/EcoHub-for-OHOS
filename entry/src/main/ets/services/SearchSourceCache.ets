@@ -1,6 +1,5 @@
 import { FilmApi } from '../api/FilmApi';
 import { MovieBasicInfo, PageInfo, SearchResult, SearchSourceTab } from '../types/FilmModels';
-import { ServerCompat } from './ServerCompat';
 
 export class CachedSource {
   list: MovieBasicInfo[] = [];
@@ -150,34 +149,7 @@ export async function fanoutSearch(
       return false;
     }
     session.put('', agg.list, agg.page, '');
-    // TODO(清理v2兼容): 仅 v2.x 旧服务端支持 CMS 直搜多源，停止支持 v2 后移除此兼容分支
-    const rawSources = ServerCompat.getInstance().canCmsDirectSearch ? (agg.sources || []) : [];
-    onAggregate(agg, tabsFromAggregate(rawSources, agg, session.cache));
-    const ids: string[] = [];
-    if (ServerCompat.getInstance().canCmsDirectSearch) {
-      if (currentSource) {
-        ids.push(currentSource);
-      }
-      for (let i = 0; i < rawSources.length; i++) {
-        const id = rawSources[i].id || '';
-        if (!id || id === currentSource) {
-          continue;
-        }
-        ids.push(id);
-      }
-    }
-    const tasks: Promise<void>[] = [];
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i];
-      tasks.push((async () => {
-        const res = await session.fetchOne(gen, kw, id);
-        if (!session.alive(gen)) {
-          return;
-        }
-        onSource(id, res);
-      })());
-    }
-    await Promise.all(tasks);
+    onAggregate(agg, tabsFromAggregate([], agg, session.cache));
     return true;
   } catch (_e) {
     return false;

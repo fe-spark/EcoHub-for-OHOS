@@ -11,7 +11,6 @@ import {
   danmakuLoadedStatus,
   danmakuRequestFailedStatus
 } from './DanmakuStatus';
-import { ServerCompat } from '../../services/ServerCompat';
 import { AppSettingsManager } from '../../services/AppSettingsManager';
 import {
   DanmakuParallaxTarget,
@@ -378,7 +377,7 @@ export struct PlayerDanmakuLayer {
   }
 
   private async loadDanmakuAsync(): Promise<void> {
-    if (!ServerCompat.getInstance().canDanmaku || !this.filmId || this.filmId.trim().length === 0) {
+    if (!this.filmId || this.filmId.trim().length === 0) {
       this.gen++;
       this.loadKey = '';
       this.lastFilmId = '';
@@ -938,7 +937,7 @@ export struct PlayerDanmakuLayer {
   }
 
   private syncAnimatorState(): void {
-    const shouldAnimate = this.visible && this.playing && ServerCompat.getInstance().canDanmaku;
+    const shouldAnimate = this.visible && this.playing;
     if (shouldAnimate) {
       if (!this.isAnimating) {
         this.lastTickMs = 0;

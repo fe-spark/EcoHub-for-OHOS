@@ -12,6 +12,7 @@ export class AppSettingsManager {
   public static readonly KEY_AUTO_PLAY_NEXT: string = 'setting_auto_play_next';
   public static readonly KEY_CLIPBOARD_SNIFFER: string = 'setting_clipboard_sniffer';
   public static readonly KEY_AD_FILTER: string = 'setting_ad_filter_enabled';
+  public static readonly KEY_SHOW_HOME_LIVE_FAB: string = 'setting_show_home_live_fab';
   public static readonly KEY_DANMAKU_OPACITY: string = 'setting_danmaku_opacity';
   public static readonly KEY_DANMAKU_FONT_SIZE: string = 'setting_danmaku_font_size';
   public static readonly KEY_DANMAKU_SPEED: string = 'setting_danmaku_speed';
@@ -22,6 +23,7 @@ export class AppSettingsManager {
   public static readonly STORAGE_KEY_AUTO_PLAY_NEXT: string = 'SETTING_AUTO_PLAY_NEXT';
   public static readonly STORAGE_KEY_CLIPBOARD_SNIFFER: string = 'SETTING_CLIPBOARD_SNIFFER';
   public static readonly STORAGE_KEY_AD_FILTER: string = 'SETTING_AD_FILTER';
+  public static readonly STORAGE_KEY_SHOW_HOME_LIVE_FAB: string = 'SETTING_SHOW_HOME_LIVE_FAB';
   public static readonly STORAGE_KEY_DANMAKU_OPACITY: string = 'SETTING_DANMAKU_OPACITY';
   public static readonly STORAGE_KEY_DANMAKU_FONT_SIZE: string = 'SETTING_DANMAKU_FONT_SIZE';
   public static readonly STORAGE_KEY_DANMAKU_SPEED: string = 'SETTING_DANMAKU_SPEED';
@@ -51,6 +53,7 @@ export class AppSettingsManager {
       const autoPlayNext = (await this.pref.get(AppSettingsManager.KEY_AUTO_PLAY_NEXT, true)) as boolean;
       const clipboardSniffer = (await this.pref.get(AppSettingsManager.KEY_CLIPBOARD_SNIFFER, true)) as boolean;
       const adFilter = (await this.pref.get(AppSettingsManager.KEY_AD_FILTER, false)) as boolean;
+      const showHomeLiveFab = (await this.pref.get(AppSettingsManager.KEY_SHOW_HOME_LIVE_FAB, true)) as boolean;
       const dmOpacity = (await this.pref.get(AppSettingsManager.KEY_DANMAKU_OPACITY, AppSettingsManager.DEFAULT_DANMAKU_OPACITY)) as number;
       const dmFontSize = (await this.pref.get(AppSettingsManager.KEY_DANMAKU_FONT_SIZE, AppSettingsManager.DEFAULT_DANMAKU_FONT_SIZE)) as number;
       const dmSpeed = (await this.pref.get(AppSettingsManager.KEY_DANMAKU_SPEED, AppSettingsManager.DEFAULT_DANMAKU_SPEED)) as number;
@@ -61,6 +64,7 @@ export class AppSettingsManager {
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_AUTO_PLAY_NEXT, autoPlayNext);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_CLIPBOARD_SNIFFER, clipboardSniffer);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_AD_FILTER, adFilter);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_SHOW_HOME_LIVE_FAB, showHomeLiveFab);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_OPACITY, Math.min(1, Math.max(0.2, dmOpacity)));
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_FONT_SIZE, Math.min(20, Math.max(11, Math.round(dmFontSize))));
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_SPEED, dmSpeed > 0 ? dmSpeed : AppSettingsManager.DEFAULT_DANMAKU_SPEED);
@@ -73,6 +77,7 @@ export class AppSettingsManager {
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_AUTO_PLAY_NEXT, true);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_CLIPBOARD_SNIFFER, true);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_AD_FILTER, false);
+      AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_SHOW_HOME_LIVE_FAB, true);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_OPACITY, AppSettingsManager.DEFAULT_DANMAKU_OPACITY);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_FONT_SIZE, AppSettingsManager.DEFAULT_DANMAKU_FONT_SIZE);
       AppStorage.setOrCreate(AppSettingsManager.STORAGE_KEY_DANMAKU_SPEED, AppSettingsManager.DEFAULT_DANMAKU_SPEED);
@@ -113,6 +118,10 @@ export class AppSettingsManager {
 
   public async setClipboardSniffer(enabled: boolean): Promise<void> {
     await this.putSetting(AppSettingsManager.STORAGE_KEY_CLIPBOARD_SNIFFER, AppSettingsManager.KEY_CLIPBOARD_SNIFFER, enabled);
+  }
+
+  public async setShowHomeLiveFab(enabled: boolean): Promise<void> {
+    await this.putSetting(AppSettingsManager.STORAGE_KEY_SHOW_HOME_LIVE_FAB, AppSettingsManager.KEY_SHOW_HOME_LIVE_FAB, enabled);
   }
 
   public async setDanmakuOpacity(opacity: number): Promise<void> {

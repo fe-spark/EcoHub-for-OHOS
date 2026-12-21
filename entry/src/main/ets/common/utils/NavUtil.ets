@@ -1,7 +1,6 @@
 import { UIContext } from '@kit.ArkUI';
 import { common, Want } from '@kit.AbilityKit';
 import { PlayNavigation } from './PlayNavigation';
-import { ServerCompat } from '../../services/ServerCompat';
 
 export interface PlayRouteParams {
   id: string;
@@ -79,24 +78,22 @@ export class NavUtil {
   }
 
   static openPlay(id: string | number, sourceId: string = '', episodeIndex?: number,
-    currentTime?: number, sourceMid: string = '', uiContext?: UIContext, title?: string): void {
+    currentTime?: number, _sourceMid: string = '', uiContext?: UIContext, title?: string): void {
     try {
       const r = NavUtil.getRouter(uiContext);
       if (!r) {
         return;
       }
-      const target = ServerCompat.getInstance().resolvePlayTarget(
-        id,
-        sourceId,
-        sourceMid,
-        episodeIndex,
-        currentTime,
-        title
-      );
-      if (!target.url) {
+      const cleanId = `${id || ''}`.trim();
+      if (!PlayNavigation.isLocalFilmId(cleanId)) {
         return;
       }
-      r.pushUrl({ url: target.url, params: target.params });
+      const params: Record<string, Object> = { 'id': cleanId };
+      if (sourceId) params['sourceId'] = sourceId;
+      if (episodeIndex !== undefined && episodeIndex >= 0) params['episodeIndex'] = `${episodeIndex}`;
+      if (currentTime !== undefined && currentTime >= 0) params['currentTime'] = `${currentTime}`;
+      if (title) params['title'] = title;
+      r.pushUrl({ url: 'pages/PlayPage', params });
     } catch (_e) {
     }
   }
@@ -106,6 +103,16 @@ export class NavUtil {
       const r = NavUtil.getRouter(uiContext);
       if (r) {
         r.pushUrl({ url: 'pages/DailyUpdatesPage' });
+      }
+    } catch (_e) {
+    }
+  }
+
+  static openLive(uiContext?: UIContext): void {
+    try {
+      const r = NavUtil.getRouter(uiContext);
+      if (r) {
+        r.pushUrl({ url: 'pages/LivePlayPage' });
       }
     } catch (_e) {
     }

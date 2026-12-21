@@ -25,6 +25,7 @@ export struct CategoryFilterPane {
   @Prop @Watch('onResetPropChange') resetToken: number = 0;
   @Prop topHeaderHeight: number = 0;
   @Prop embedded: boolean = false;
+  @Prop bottomClearance: number = 0;
   @Prop @Watch('onActiveChange') isActive: boolean = true;
   onTotalChange?: (total: number) => void;
   onBack?: () => void;
@@ -432,7 +433,7 @@ export struct CategoryFilterPane {
           } else if (!this.embedded) {
             this.navHeader()
           }
-          LoadingView({ label: '加载中' }).layoutWeight(1)
+          LoadingView({ label: '加载中', fullHeight: true }).layoutWeight(1)
         } else {
           List({ scroller: this.scroller }) {
             if (this.topHeaderHeight > 0) {
@@ -502,7 +503,9 @@ export struct CategoryFilterPane {
         ScrollFab({
           visible: this.showTopFab,
           src: $r('sys.symbol.arrow_up'),
-          bottom: (this.embedded ? 16 : this.bottomInset + AppTheme.SPACE_LG),
+          bottom: (this.embedded
+            ? (this.bottomClearance > 0 ? this.bottomClearance : 16)
+            : this.bottomInset + AppTheme.SPACE_LG),
           right: this.rightInset + AppTheme.SPACE_LG,
           onClickFab: () => {
             this.scrollToTop();

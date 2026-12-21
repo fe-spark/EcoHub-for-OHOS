@@ -340,6 +340,7 @@ export struct PlayerSettingsDialog {
   speedLabel: string = '1.0x'
   scaleMode: number = PlayerScaleMode.FIT
   isPortrait: boolean = false
+  isLive: boolean = false
   muted: boolean = false
   canDanmaku: boolean = false
   danmakuEnabled: boolean = true
@@ -421,6 +422,7 @@ export struct PlayerSettingsDialog {
 
       Scroll() {
         Column({ space: 16 }) {
+          if (!this.isLive) {
           Column({ space: 8 }) {
             Text('播放速度')
           .fontSize(12)
@@ -457,10 +459,12 @@ export struct PlayerSettingsDialog {
         }
         .width('100%')
         .scrollable(ScrollDirection.Horizontal)
+        .align(Alignment.Start)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
       }
       .width('100%')
+          }
 
       Column({ space: 8 }) {
         Text('画面填充')

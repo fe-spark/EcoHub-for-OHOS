@@ -2,7 +2,6 @@ import { FilmApi } from '../api/FilmApi';
 import { HomeSection, MovieBasicInfo } from '../types/FilmModels';
 import { AppTheme } from '../common/constants/AppTheme';
 import { Breakpoint } from '../common/utils/Breakpoint';
-import { NavUtil } from '../common/utils/NavUtil';
 import { RefreshHint } from '../common/utils/RefreshHint';
 import { AppIcon } from '../components/common/AppIcon';
 import { LoadingView } from '../components/common/LoadingView';
@@ -24,8 +23,8 @@ interface ChartTabGroup {
 
 @Component
 export struct ChartsTab {
-  onOpenSearch?: () => void;
   onOpenLibrary?: (pid: number) => void;
+  @Prop bottomClearance: number = 0;
   @State private sections: HomeSection[] = [];
   @State private loading: boolean = true;
   @State private refreshing: boolean = false;
@@ -250,21 +249,6 @@ export struct ChartsTab {
             .fontColor(AppTheme.TEXT_PRIMARY)
         }
         .layoutWeight(1)
-
-        Row() {
-          AppIcon({ src: $r('sys.symbol.magnifyingglass'), iconSize: 19, color: 'rgba(255, 255, 255, 0.85)' })
-        }
-        .width(36)
-        .height(36)
-        .justifyContent(FlexAlign.End)
-        .alignItems(VerticalAlign.Center)
-        .onClick(() => {
-          if (this.onOpenSearch) {
-            this.onOpenSearch();
-          } else {
-            NavUtil.openSearch();
-          }
-        })
       }
       .width('100%')
       .height(44)
@@ -309,7 +293,7 @@ export struct ChartsTab {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.loading) {
-        LoadingView({ label: '正在加载榜单' })
+        LoadingView({ label: '正在加载榜单', fullHeight: true })
           .width('100%')
           .height('100%')
           .padding({ top: this.getHeaderHeight(), left: this.leftInset, right: this.rightInset })
@@ -363,6 +347,7 @@ export struct ChartsTab {
             })
           }
           .width('100%')
+          .padding({ bottom: this.bottomClearance })
           .alignItems(HorizontalAlign.Start)
         }
         .scrollBar(BarState.Off)

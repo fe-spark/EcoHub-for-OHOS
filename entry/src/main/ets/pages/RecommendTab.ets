@@ -5,6 +5,7 @@ import { FormatUtil } from '../common/utils/FormatUtil';
 import { NavUtil } from '../common/utils/NavUtil';
 import { FilmRow } from '../components/film/FilmRow';
 import { HomeCategoryCapsules } from '../components/film/HomeCategoryCapsules';
+import { HomeLiveFab } from '../components/film/HomeLiveFab';
 import { HomeDailyStrip } from '../components/film/HomeDailyStrip';
 import { FloatingRefreshIndicator } from '../components/common/FloatingRefreshIndicator';
 import { LoadingView } from '../components/common/LoadingView';
@@ -23,6 +24,7 @@ export struct RecommendTab {
   onOpenCharts?: () => void;
   @Prop siteName: string = 'EcoHub';
   @Prop isActive: boolean = true;
+  @Prop bottomClearance: number = 0;
   @State private banners: BannerItem[] = [];
   @State private sections: HomeSection[] = [];
   @State private dailyFilms: MovieBasicInfo[] = [];
@@ -34,6 +36,7 @@ export struct RecommendTab {
   @State private reloadToken: number = 0;
   @State private headerAlpha: number = 0;
   @StorageLink('WIDTH_BP') private widthBp: string = 'sm';
+  @StorageLink('SETTING_SHOW_HOME_LIVE_FAB') private showHomeLiveFab: boolean = true;
   @StorageLink('SAFE_INSET_TOP') private topInset: number = 0;
   @StorageLink('SAFE_INSET_LEFT') private leftInset: number = 0;
   @StorageLink('SAFE_INSET_RIGHT') private rightInset: number = 0;
@@ -195,7 +198,7 @@ export struct RecommendTab {
           iconSize: 14,
           color: 'rgba(255, 255, 255, 0.75)'
         })
-        Text('搜索')
+        Text('搜影片')
           .fontSize(12)
           .fontColor('rgba(255, 255, 255, 0.55)')
       }
@@ -339,7 +342,7 @@ export struct RecommendTab {
     Stack({ alignContent: Alignment.TopStart }) {
       // 1. 主页面滚动区
       if (this.loading) {
-        LoadingView({ label: '正在加载推荐' })
+        LoadingView({ label: '正在加载推荐', fullHeight: true })
           .width('100%')
           .height('100%')
           .padding({
@@ -412,7 +415,7 @@ export struct RecommendTab {
             }, (section: HomeSection, index: number) => `sec_${section.id || section.nav.id}_${index}_${this.reloadToken}`)
           }
           .width('100%')
-          .padding({ bottom: 0 })
+          .padding({ bottom: this.bottomClearance })
         }
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.None)
@@ -448,6 +451,24 @@ export struct RecommendTab {
 
       // 3. 连续 60fps 渐变 Header（位于顶层，背景随滚动深度无缝过渡 0.0 -> 1.0）
       this.headerRow()
+
+      // 4. 右下角悬浮直播胶囊按钮
+      if (this.showHomeLiveFab && !this.loading && !this.errorText && (this.banners.length > 0 || this.visibleSections().length > 0)) {
+        Stack({ alignContent: Alignment.BottomEnd }) {
+          Column() {
+            HomeLiveFab({
+              onOpen: () => {
+                NavUtil.openLive(this.getUIContext());
+              }
+            })
+          }
+          .margin({ right: AppTheme.SPACE_LG + this.rightInset, bottom: AppTheme.SPACE_LG + this.bottomClearance })
+        }
+        .width('100%')
+        .height('100%')
+        .hitTestBehavior(HitTestMode.Transparent)
+        .zIndex(15)
+      }
     }
     .width('100%')
     .height('100%')

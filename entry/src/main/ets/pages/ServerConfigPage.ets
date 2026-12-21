@@ -6,13 +6,15 @@ import { WindowBar } from '../common/utils/WindowBar';
 import { NavUtil } from '../common/utils/NavUtil';
 import { SourceGuard } from '../services/SourceGuard';
 import { common } from '@kit.AbilityKit';
-import { BusinessError } from '@kit.BasicServicesKit';
-import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { KeyboardAvoidMode } from '@kit.ArkUI';
-import { AppIcon } from '../components/common/AppIcon';
 import { BackIcon } from '../components/common/BackIcon';
+import { ServerHistoryDialog } from '../components/dialogs/ServerHistoryDialog';
+import { ServerConfigFormCard } from '../components/server/ServerConfigFormCard';
+import { ServerQuickHistory } from '../components/server/ServerQuickHistory';
+import { ServerMigrationTip } from '../components/server/ServerMigrationTip';
 import { SiteHeartbeat } from '../services/SiteHeartbeat';
-
+import { FavoriteManager } from '../services/FavoriteManager';
+import { HistoryManager } from '../services/HistoryManager';
 import { AppToast } from '../common/utils/AppToast';
 
 @Entry
@@ -40,12 +42,15 @@ struct ServerConfigPage {
   }
 
   private applyWindowBar(): void {
-    WindowBar.apply(this.getUIContext().getHostContext() as common.UIAbilityContext, (top: number, bottom: number, left: number, right: number) => {
-      this.topInset = top;
-      this.bottomInset = bottom;
-      this.leftInset = left;
-      this.rightInset = right;
-    });
+    WindowBar.apply(
+      this.getUIContext().getHostContext() as common.UIAbilityContext,
+      (top: number, bottom: number, left: number, right: number) => {
+        this.topInset = top;
+        this.bottomInset = bottom;
+        this.leftInset = left;
+        this.rightInset = right;
+      }
+    );
   }
 
   async aboutToAppear() {
@@ -55,7 +60,8 @@ struct ServerConfigPage {
     } catch (_e) {
     }
     const params = this.getUIContext().getRouter().getParams() as Object;
-    this.reconnect = NavUtil.param(params, 'mode') === 'reconnect';
+    const mode = NavUtil.param(params, 'mode');
+    this.reconnect = mode === 'reconnect';
     const rawUrl = await ServerConfigManager.getInstance().getServerUrl();
     this.serverUrl = rawUrl;
     await this.loadHistory();
@@ -127,85 +133,18 @@ struct ServerConfigPage {
     });
   }
 
-  private async scanSourceCode() {
-    if (this.isLoading) {
-      return;
+  private currentOrigin(raw: string): string {
+    const trimmed = raw ? raw.trim() : '';
+    if (!trimmed) {
+      return '';
     }
-    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    try {
-      const options: scanBarcode.ScanOptions = {
-        scanTypes: [scanCore.ScanType.QR_CODE],
-        enableMultiMode: false,
-        enableAlbum: true
-      };
-      const result: scanBarcode.ScanResult = await scanBarcode.startScanForResult(ctx, options);
-      const raw = (result?.originalValue || '').trim();
-      if (!raw) {
-        return;
-      }
-      if (!this.isValidScannedUrl(raw)) {
-        this.errorTip = '未识别到有效的软件源地址';
-        try {
-          AppToast.show(this.errorTip);
-        } catch (_e) {}
-        return;
-      }
-      this.serverUrl = raw;
-      this.errorTip = '';
-      await this.saveAndConnect();
-    } catch (err) {
-      const bizErr = err as BusinessError;
-      // 1000500002: 用户主动取消扫码
-      if (bizErr && bizErr.code === 1000500002) {
-        return;
-      }
-      const msg = (bizErr && bizErr.message) ? bizErr.message : '扫码失败，请重试';
-      this.errorTip = msg;
-      try {
-        AppToast.show(msg);
-      } catch (_e) {}
-    }
+    return ServerConfigManager.stripApiSuffix(ServerConfigManager.getInstance().normalizeRaw(trimmed));
   }
 
-  private isValidScannedUrl(raw: string): boolean {
-    if (!raw || /\s/.test(raw)) {
-      return false;
-    }
-    const lower = raw.toLowerCase();
-    if (lower.startsWith('http://') || lower.startsWith('https://')) {
-      return raw.length > 8;
-    }
-    return raw.indexOf('.') >= 0;
-  }
-
-  private async saveAndConnect() {
-    this.showHistoryDialog = false;
-    this.errorTip = '';
-    try {
-      this.inputController.stopEditing();
-    } catch (_e) {
-    }
-    const finalUrl = this.serverUrl.trim();
-    if (!finalUrl) {
-      this.errorTip = '请输入软件源地址';
-      try {
-        AppToast.show(this.errorTip);
-      } catch (_e) {
-      }
-      return;
-    }
-    this.isLoading = true;
-    const res = await HttpClient.getInstance().testConnection(finalUrl);
-    this.isLoading = false;
-    if (!res.ok) {
-      this.errorTip = res.message || '无法连接该源，请检查地址';
-      try {
-        AppToast.show(this.errorTip);
-      } catch (_e) {
-      }
-      return;
-    }
-    await ServerConfigManager.getInstance().setServerUrl(finalUrl);
+  private async finishConnect(origin: string, toastText?: string): Promise<void> {
+    await ServerConfigManager.getInstance().setServerUrl(origin);
+    FavoriteManager.resetCache();
+    HistoryManager.resetCache();
     await this.loadHistory();
     FilmApi.clearSiteConfig();
     SiteHeartbeat.getInstance().resetFailures();
@@ -215,7 +154,7 @@ struct ServerConfigPage {
     SourceGuard.markReconnectedCooldown();
 
     try {
-      AppToast.show(this.reconnect ? '已重新接入' : '源已接入');
+      AppToast.show(toastText || (this.reconnect ? '已重新接入' : '源已接入'));
     } catch (_e) {
     }
 
@@ -238,11 +177,135 @@ struct ServerConfigPage {
     }
   }
 
+  private async saveAndConnect() {
+    this.showHistoryDialog = false;
+    this.errorTip = '';
+    try {
+      this.inputController.stopEditing();
+    } catch (_e) {
+    }
+    const finalUrl = this.serverUrl.trim();
+    if (!finalUrl) {
+      this.errorTip = '请输入软件源地址';
+      try {
+        AppToast.show(this.errorTip);
+      } catch (_e) {
+      }
+      return;
+    }
+    const origin = this.currentOrigin(finalUrl);
+    this.isLoading = true;
+    const res = await HttpClient.getInstance().testConnection(finalUrl);
+    this.isLoading = false;
+    if (res.needLogin) {
+      try {
+        this.getUIContext().getRouter().pushUrl({
+          url: 'pages/LoginPage',
+          params: {
+            origin,
+            siteName: res.siteName || '',
+            siteLogo: res.siteLogo || '',
+            hint: res.message || '该站点已开启前台需登录访问，请登录账号',
+            required: 'true',
+            fromSourceConfig: 'true'
+          }
+        });
+      } catch (_e) {
+      }
+      return;
+    }
+    if (!res.ok) {
+      this.errorTip = res.message || '无法连接该源，请检查地址';
+      try {
+        AppToast.show(this.errorTip);
+      } catch (_e) {
+      }
+      return;
+    }
+    await this.finishConnect(origin);
+  }
+
+  @Builder
+  private brandHeader(landscape: boolean) {
+    Column() {
+      // 外层微边框容器收束橙色图标视觉体量
+      Row() {
+        Image($r('app.media.startIcon'))
+          .width(landscape ? 56 : 64)
+          .height(landscape ? 56 : 64)
+          .borderRadius(landscape ? 14 : 16)
+          .clip(true)
+      }
+      .width(landscape ? 68 : 76)
+      .height(landscape ? 68 : 76)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      .backgroundColor(AppTheme.BG_ELEVATED)
+      .borderRadius(landscape ? 18 : 20)
+      .border({ width: 0.5, color: AppTheme.BORDER })
+      .shadow({ radius: 18, color: 'rgba(0, 0, 0, 0.45)', offsetY: 6 })
+
+      Text('EcoHub')
+        .fontSize(landscape ? 22 : 24)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppTheme.TEXT_PRIMARY)
+        .margin({ top: landscape ? 10 : 14 })
+
+      Text(this.reconnect
+        ? (landscape ? '软件源连接失败\n请重新接入' : '软件源连接失败，请检查后重新接入')
+        : '连接你的私有影音服务')
+        .fontSize(landscape ? 11.5 : 12.5)
+        .fontColor(AppTheme.TEXT_SECONDARY)
+        .textAlign(TextAlign.Center)
+        .margin({ top: 5 })
+    }
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  private formAndHistory(landscape: boolean) {
+    ServerConfigFormCard({
+      landscape,
+      serverUrl: this.serverUrl,
+      errorTip: this.errorTip,
+      isLoading: this.isLoading,
+      reconnect: this.reconnect,
+      inputController: this.inputController,
+      onUrlChange: (val: string): void => {
+        this.serverUrl = val;
+        this.errorTip = '';
+      },
+      onClear: (): void => {
+        this.serverUrl = '';
+        this.errorTip = '';
+      },
+      onSubmit: (): void => {
+        this.saveAndConnect();
+      }
+    })
+
+    ServerQuickHistory({
+      history: this.serverHistory,
+      currentUrl: this.serverUrl.trim(),
+      onSelect: (item: string): void => {
+        this.serverUrl = item;
+        this.errorTip = '';
+      },
+      onManageAll: (): void => {
+        try {
+          this.inputController.stopEditing();
+        } catch (_e) {
+        }
+        this.showHistoryDialog = true;
+      }
+    })
+
+    ServerMigrationTip()
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      // Main Page Column that pads away safe insets and the soft keyboard
       Column() {
-        // Top header with back button (left) and scan button (right)
         Row() {
           if (!this.reconnect) {
             BackIcon({ color: AppTheme.TEXT_PRIMARY })
@@ -253,157 +316,24 @@ struct ServerConfigPage {
                 }
               })
           }
-
           Blank()
-
-          Row() {
-            AppIcon({
-              src: $r('sys.symbol.line_viewfinder'),
-              iconSize: this.isLandscape() ? 22 : 24,
-              color: AppTheme.TEXT_PRIMARY
-            })
-          }
-          .width(32)
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-          .onClick(() => {
-            this.scanSourceCode();
-          })
         }
         .width('100%')
         .height(this.isLandscape() ? 36 : 48)
         .padding({ left: 12, right: 16 })
         .alignItems(VerticalAlign.Center)
 
-        // Scrollable Body
         Scroll(this.scroller) {
           if (this.isLandscape()) {
-            // Landscape layout: Left side Logo & Title, Right side Form
             Row({ space: 28 }) {
-              // Left: Logo & Branding
               Column() {
-                Image($r('app.media.startIcon'))
-                  .width(72)
-                  .height(72)
-                  .borderRadius(16)
-                  .clip(true)
-
-                Text('EcoHub')
-                  .fontSize(22)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(AppTheme.TEXT_PRIMARY)
-                  .margin({ top: 10 })
-
-                Text(this.reconnect ? '软件源连接失败\n请重新接入' : '配置软件源后观影')
-                  .fontSize(11)
-                  .fontColor(AppTheme.TEXT_SECONDARY)
-                  .textAlign(TextAlign.Center)
-                  .margin({ top: 4 })
+                this.brandHeader(true)
               }
-              .width(170)
-              .alignItems(HorizontalAlign.Center)
+              .width(172)
               .justifyContent(FlexAlign.Center)
 
-              // Right: Form Area
               Column() {
-                Row() {
-                  Text('软件源地址')
-                    .fontSize(12)
-                    .fontColor(AppTheme.TEXT_SECONDARY)
-
-                  if (this.serverHistory.length > 0) {
-                    Row() {
-                      AppIcon({
-                        src: $r('sys.symbol.clock_fill'),
-                        iconSize: 11,
-                        color: AppTheme.ACCENT
-                      })
-                      Text(`历史记录 (${this.serverHistory.length})`)
-                        .fontSize(11)
-                        .fontColor(AppTheme.ACCENT)
-                        .margin({ left: 4 })
-                    }
-                    .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-                    .backgroundColor(AppTheme.ACCENT_SOFT)
-                    .borderRadius(AppTheme.RADIUS_SM)
-                    .onClick(() => {
-                      try {
-                        this.inputController.stopEditing();
-                      } catch (_e) {
-                      }
-                      this.showHistoryDialog = true;
-                    })
-                  }
-                }
-                .width('100%')
-                .justifyContent(FlexAlign.SpaceBetween)
-                .alignItems(VerticalAlign.Center)
-                .margin({ bottom: 6 })
-
-                // Input row
-                Row() {
-                  TextInput({ text: this.serverUrl, placeholder: '请输入软件源地址', controller: this.inputController })
-                    .layoutWeight(1)
-                    .height(42)
-                    .fontSize(13)
-                    .fontColor(AppTheme.TEXT_PRIMARY)
-                    .placeholderColor(AppTheme.TEXT_MUTED)
-                    .caretColor(AppTheme.ACCENT)
-                    .backgroundColor(Color.Transparent)
-                    .padding({ left: 12, right: 8 })
-                    .enterKeyType(EnterKeyType.Done)
-                    .onChange((val: string) => {
-                      this.serverUrl = val;
-                      this.errorTip = '';
-                    })
-                    .onSubmit(() => {
-                      this.saveAndConnect();
-                    })
-
-                  if (this.serverUrl.length > 0) {
-                    Row() {
-                      AppIcon({
-                        src: $r('sys.symbol.xmark_circle_fill'),
-                        iconSize: 15,
-                        color: AppTheme.TEXT_MUTED
-                      })
-                    }
-                    .width(32)
-                    .height(42)
-                    .justifyContent(FlexAlign.Center)
-                    .onClick(() => {
-                      this.serverUrl = '';
-                      this.errorTip = '';
-                    })
-                  }
-                }
-                .width('100%')
-                .height(42)
-                .padding({ right: 4 })
-                .backgroundColor(AppTheme.BG_CARD)
-                .borderRadius(AppTheme.RADIUS_MD)
-
-                if (this.errorTip) {
-                  Text(this.errorTip)
-                    .fontSize(11)
-                    .fontColor(AppTheme.DANGER)
-                    .margin({ top: 4 })
-                    .maxLines(2)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                }
-                Button(this.isLoading ? '正在连接...' : (this.reconnect ? '重新接入' : '开始观影'))
-                  .width('100%')
-                  .height(42)
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(AppTheme.TEXT_PRIMARY)
-                  .backgroundColor(AppTheme.ACCENT)
-                  .borderRadius(AppTheme.RADIUS_MD)
-                  .margin({ top: 10 })
-                  .enabled(!this.isLoading)
-                  .onClick(() => this.saveAndConnect())
-                  .alignSelf(ItemAlign.Stretch)
+                this.formAndHistory(true)
               }
               .layoutWeight(1)
               .constraintSize({ maxWidth: 440 })
@@ -411,141 +341,29 @@ struct ServerConfigPage {
             .width('100%')
             .justifyContent(FlexAlign.Center)
             .alignItems(VerticalAlign.Center)
-            .padding({ top: 4, bottom: 12, left: 16, right: 16 })
+            .padding({ top: 8, bottom: 20, left: 20, right: 20 })
           } else {
-            // Portrait: Classic Top-weighted Column
             Column() {
               Column() {
-                Image($r('app.media.startIcon'))
-                  .width(88)
-                  .height(88)
-                  .borderRadius(20)
-                  .clip(true)
-
-                Text('EcoHub')
-                  .fontSize(26)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(AppTheme.TEXT_PRIMARY)
-                  .margin({ top: 14 })
-
-                Text(this.reconnect ? '软件源连接失败，请检查后重新接入' : '配置软件源后即可观影')
-                  .fontSize(13)
-                  .fontColor(AppTheme.TEXT_SECONDARY)
-                  .margin({ top: 6 })
+                this.brandHeader(false)
               }
-              .margin({ top: 24, bottom: 28 })
+              .margin({ top: 20, bottom: 24 })
 
               Column() {
-                Row() {
-                  Text('软件源地址')
-                    .fontSize(13)
-                    .fontColor(AppTheme.TEXT_SECONDARY)
-
-                  if (this.serverHistory.length > 0) {
-                    Row() {
-                      AppIcon({
-                        src: $r('sys.symbol.clock_fill'),
-                        iconSize: 12,
-                        color: AppTheme.ACCENT
-                      })
-                      Text(`历史记录 (${this.serverHistory.length})`)
-                        .fontSize(12)
-                        .fontColor(AppTheme.ACCENT)
-                        .margin({ left: 4 })
-                    }
-                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                    .backgroundColor(AppTheme.ACCENT_SOFT)
-                    .borderRadius(AppTheme.RADIUS_SM)
-                    .onClick(() => {
-                      try {
-                        this.inputController.stopEditing();
-                      } catch (_e) {
-                      }
-                      this.showHistoryDialog = true;
-                    })
-                  }
-                }
-                .width('100%')
-                .justifyContent(FlexAlign.SpaceBetween)
-                .alignItems(VerticalAlign.Center)
-                .margin({ bottom: 8 })
-
-                // Input row
-                Row() {
-                  TextInput({ text: this.serverUrl, placeholder: '请输入软件源地址', controller: this.inputController })
-                    .layoutWeight(1)
-                    .height(48)
-                    .fontSize(14)
-                    .fontColor(AppTheme.TEXT_PRIMARY)
-                    .placeholderColor(AppTheme.TEXT_MUTED)
-                    .caretColor(AppTheme.ACCENT)
-                    .backgroundColor(Color.Transparent)
-                    .padding({ left: 14, right: 8 })
-                    .enterKeyType(EnterKeyType.Done)
-                    .onChange((val: string) => {
-                      this.serverUrl = val;
-                      this.errorTip = '';
-                    })
-                    .onSubmit(() => {
-                      this.saveAndConnect();
-                    })
-
-                  if (this.serverUrl.length > 0) {
-                    Row() {
-                      AppIcon({
-                        src: $r('sys.symbol.xmark_circle_fill'),
-                        iconSize: 16,
-                        color: AppTheme.TEXT_MUTED
-                      })
-                    }
-                    .width(36)
-                    .height(48)
-                    .justifyContent(FlexAlign.Center)
-                    .onClick(() => {
-                      this.serverUrl = '';
-                      this.errorTip = '';
-                    })
-                  }
-                }
-                .width('100%')
-                .height(48)
-                .padding({ right: 4 })
-                .backgroundColor(AppTheme.BG_CARD)
-                .borderRadius(AppTheme.RADIUS_MD)
-                .margin({ bottom: 14 })
-                if (this.errorTip) {
-                  Text(this.errorTip)
-                    .fontSize(12)
-                    .fontColor(AppTheme.DANGER)
-                    .margin({ bottom: 8 })
-                    .maxLines(2)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                }
-
-                Button(this.isLoading ? '正在连接...' : (this.reconnect ? '重新接入' : '开始观影'))
-                  .width('100%')
-                  .height(48)
-                  .fontSize(16)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(AppTheme.TEXT_PRIMARY)
-                  .backgroundColor(AppTheme.ACCENT)
-                  .borderRadius(AppTheme.RADIUS_MD)
-                  .margin({ top: 24 })
-                  .enabled(!this.isLoading)
-                  .onClick(() => this.saveAndConnect())
-                  .alignSelf(ItemAlign.Stretch)
+                this.formAndHistory(false)
               }
               .width('100%')
-              .constraintSize({ maxWidth: 480 })
-              .padding({ left: 24, right: 24 })
+              .constraintSize({ maxWidth: 460 })
+              .padding({ left: 20, right: 20 })
             }
             .width('100%')
             .alignItems(HorizontalAlign.Center)
-            .padding({ bottom: 24 })
+            .padding({ bottom: 28 })
           }
         }
         .layoutWeight(1)
         .width('100%')
+        .align(this.isLandscape() ? Alignment.Center : Alignment.Top)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.None)
         .onClick(() => {
@@ -571,170 +389,27 @@ struct ServerConfigPage {
         }
       })
 
-      // Modal Dialog Layer (Overlay Backdrop + Centered Dialog Box)
       if (this.showHistoryDialog) {
-        Stack({ alignContent: Alignment.Center }) {
-          // Dimmed backdrop
-          Column()
-            .width('100%')
-            .height('100%')
-            .backgroundColor('rgba(0, 0, 0, 0.72)')
-            .onClick(() => {
-              this.showHistoryDialog = false;
-            })
-
-          // Centered Modal Box
-          Column() {
-            // Dialog Header
-            Row() {
-              Row() {
-                AppIcon({ src: $r('sys.symbol.clock_fill'), iconSize: 16, color: AppTheme.ACCENT })
-                Text('历史软件源')
-                  .fontSize(16)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(AppTheme.TEXT_PRIMARY)
-                  .margin({ left: 6 })
-              }
-
-              Row() {
-                if (this.serverHistory.length > 0) {
-                  Row() {
-                    AppIcon({ src: $r('sys.symbol.trash'), iconSize: 12, color: AppTheme.DANGER })
-                    Text('清空')
-                      .fontSize(12)
-                      .fontColor(AppTheme.DANGER)
-                      .margin({ left: 3 })
-                  }
-                  .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                  .backgroundColor(AppTheme.DANGER_SOFT)
-                  .borderRadius(AppTheme.RADIUS_SM)
-                  .margin({ right: 12 })
-                  .onClick(() => {
-                    this.confirmClearHistory();
-                  })
-                }
-
-                Row() {
-                  AppIcon({ src: $r('sys.symbol.xmark'), iconSize: 14, color: AppTheme.TEXT_MUTED })
-                }
-                .width(28)
-                .height(28)
-                .justifyContent(FlexAlign.Center)
-                .onClick(() => {
-                  this.showHistoryDialog = false;
-                })
-              }
-            }
-            .width('100%')
-            .justifyContent(FlexAlign.SpaceBetween)
-            .alignItems(VerticalAlign.Center)
-            .padding({ left: 16, right: 12, top: 16, bottom: 12 })
-
-            // Dialog Body with Max Height & Internal Scroll
-            if (this.serverHistory.length === 0) {
-              Column() {
-                Text('暂无历史记录')
-                  .fontSize(13)
-                  .fontColor(AppTheme.TEXT_MUTED)
-              }
-              .width('100%')
-              .height(140)
-              .justifyContent(FlexAlign.Center)
-            } else {
-              List({ space: 8 }) {
-                ForEach(this.serverHistory, (item: string) => {
-                  ListItem() {
-                    Row() {
-                      // Clickable area to choose item
-                      Row() {
-                        AppIcon({
-                          src: $r('sys.symbol.link'),
-                          iconSize: 15,
-                          color: (item === this.serverUrl) ? AppTheme.ACCENT : AppTheme.TEXT_MUTED
-                        })
-
-                        Text(item)
-                          .fontSize(13)
-                          .fontColor((item === this.serverUrl) ? AppTheme.ACCENT : AppTheme.TEXT_PRIMARY)
-                          .fontWeight((item === this.serverUrl) ? FontWeight.Bold : FontWeight.Normal)
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .margin({ left: 8 })
-                          .layoutWeight(1)
-
-                        if (item === this.serverUrl) {
-                          Row() {
-                            Text('当前')
-                              .fontSize(10)
-                              .fontWeight(FontWeight.Medium)
-                              .fontColor(AppTheme.ACCENT)
-                          }
-                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                          .backgroundColor(AppTheme.ACCENT_SOFT)
-                          .borderRadius(AppTheme.RADIUS_SM)
-                          .margin({ left: 6, right: 4 })
-                        }
-                      }
-                      .layoutWeight(1)
-                      .alignItems(VerticalAlign.Center)
-                      .onClick(() => {
-                        this.serverUrl = item;
-                        this.errorTip = '';
-                        this.showHistoryDialog = false;
-                      })
-
-                      // Delete single history item button
-                      Row() {
-                        AppIcon({
-                          src: $r('sys.symbol.trash'),
-                          iconSize: 13,
-                          color: AppTheme.TEXT_MUTED
-                        })
-                      }
-                      .width(32)
-                      .height(36)
-                      .justifyContent(FlexAlign.Center)
-                      .onClick(() => {
-                        ServerConfigManager.getInstance().removeServerHistory(item).then(async () => {
-                          await this.loadHistory();
-                        });
-                      })
-                    }
-                    .width('100%')
-                    .padding({ left: 12, right: 8, top: 10, bottom: 10 })
-                    .backgroundColor(AppTheme.BG_CARD)
-                    .borderRadius(AppTheme.RADIUS_MD)
-                  }
-                }, (item: string) => item)
-              }
-              .width('100%')
-              .constraintSize({ maxHeight: 220 })
-              .scrollBar(BarState.Auto)
-              .edgeEffect(EdgeEffect.None)
-              .padding({ left: 16, right: 16, bottom: 12 })
-            }
-
-            // Bottom footer hint
-            Row() {
-              Text('点击任意软件源即可直接选择填入')
-                .fontSize(11)
-                .fontColor(AppTheme.TEXT_MUTED)
-            }
-            .width('100%')
-            .justifyContent(FlexAlign.Center)
-            .padding({ bottom: 14 })
+        ServerHistoryDialog({
+          history: this.serverHistory,
+          currentUrl: this.serverUrl.trim(),
+          onClose: (): void => {
+            this.showHistoryDialog = false;
+          },
+          onSelect: (item: string): void => {
+            this.serverUrl = item;
+            this.errorTip = '';
+            this.showHistoryDialog = false;
+          },
+          onDelete: (item: string): void => {
+            ServerConfigManager.getInstance().removeServerHistory(item).then(async () => {
+              await this.loadHistory();
+            });
+          },
+          onClearAll: (): void => {
+            this.confirmClearHistory();
           }
-          .width('88%')
-          .constraintSize({ maxWidth: 400, maxHeight: '85%' })
-          .backgroundColor(AppTheme.BG_ELEVATED)
-          .borderRadius(AppTheme.RADIUS_LG)
-          .border({ width: 0.5, color: AppTheme.BORDER })
-          .shadow({ radius: 28, color: 'rgba(0, 0, 0, 0.8)', offsetY: 12 })
-          .clip(true)
-        }
-        .width('100%')
-        .height('100%')
-        .position({ x: 0, y: 0 })
+        })
       }
     }
     .width('100%')

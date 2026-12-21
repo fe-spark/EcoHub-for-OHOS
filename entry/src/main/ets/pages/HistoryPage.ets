@@ -10,6 +10,7 @@ import { WindowBar } from '../common/utils/WindowBar';
 import { common } from '@kit.AbilityKit';
 import { PageHeader } from '../components/common/PageHeader';
 import { EmptyState } from '../components/common/EmptyState';
+import { LoadingView } from '../components/common/LoadingView';
 import { AppIcon } from '../components/common/AppIcon';
 import { RefreshHint } from '../common/utils/RefreshHint';
 import { Breakpoint } from '../common/utils/Breakpoint';
@@ -20,6 +21,7 @@ import { AppToast } from '../common/utils/AppToast';
 @Component
 struct HistoryPage {
   @State private list: HistoryItem[] = [];
+  @State private loading: boolean = true;
   @State private refreshing: boolean = false;
   @State private fetchLock: boolean = false;
   @State private topInset: number = 0;
@@ -62,11 +64,20 @@ struct HistoryPage {
       return;
     }
     this.fetchLock = true;
-    this.list = await HistoryManager.list();
-    this.fetchLock = false;
-    this.refreshing = false;
-    if (fromPull) {
-      RefreshHint.succeed();
+    try {
+      this.list = await HistoryManager.list();
+      if (fromPull) {
+        RefreshHint.succeed();
+      }
+    } catch (_e) {
+      try {
+        AppToast.show('读取观看历史失败，请稍后重试');
+      } catch (_t) {
+      }
+    } finally {
+      this.loading = false;
+      this.fetchLock = false;
+      this.refreshing = false;
     }
   }
 
@@ -84,6 +95,11 @@ struct HistoryPage {
               AppToast.show('已清空');
             } catch (_e) {
             }
+          }).catch(() => {
+            try {
+              AppToast.show('清空失败，请稍后重试');
+            } catch (_e) {
+            }
           });
         }
       },
@@ -96,6 +112,11 @@ struct HistoryPage {
       this.reload(false);
       try {
         AppToast.show('已删除');
+      } catch (_e) {
+      }
+    }).catch(() => {
+      try {
+        AppToast.show('删除失败，请稍后重试');
       } catch (_e) {
       }
     });
@@ -134,6 +155,10 @@ struct HistoryPage {
         onRight: () => this.confirmClear()
       })
 
+      if (this.loading) {
+        LoadingView({ label: '正在加载观看历史...', fullHeight: true })
+          .layoutWeight(1)
+      } else {
       Refresh({ refreshing: $$this.refreshing }) {
       if (this.list.length === 0) {
         Scroll() {
@@ -171,11 +196,13 @@ struct HistoryPage {
                     Text(item.name)
                       .fontSize(16)
                       .fontWeight(FontWeight.Bold)
-                      .fontColor(AppTheme.TEXT_PRIMARY)
+                      .fontColor(item.unavailable ? AppTheme.TEXT_SECONDARY : AppTheme.TEXT_PRIMARY)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-                    Text(`${item.sourceName} · ${item.episode}`)
+                    Text(item.unavailable
+                      ? '该影片已不可用，可左滑删除'
+                      : (item.sourceName ? `${item.sourceName} · ${item.episode}` : (item.episode || '继续观看')))
                       .fontSize(12)
                       .fontColor(AppTheme.TEXT_SECONDARY)
                       .margin({ top: 4 })
@@ -196,10 +223,10 @@ struct HistoryPage {
 
                   // Bottom section: Progress
                   Row() {
-                    Text(FormatUtil.progress(item.currentTime, item.duration))
+                    Text(item.unavailable ? '已下架' : FormatUtil.progress(item.currentTime, item.duration))
                       .fontSize(12)
                       .fontWeight(FontWeight.Medium)
-                      .fontColor(AppTheme.ACCENT)
+                      .fontColor(item.unavailable ? AppTheme.TEXT_MUTED : AppTheme.ACCENT)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                   }
@@ -217,6 +244,13 @@ struct HistoryPage {
               .backgroundColor(AppTheme.BG_CARD)
               .borderRadius(AppTheme.RADIUS_LG)
               .onClick(() => {
+                if (item.unavailable) {
+                  try {
+                    AppToast.show('影片已下架');
+                  } catch (_e) {
+                  }
+                  return;
+                }
                 NavUtil.openPlay(item.id, item.sourceId, item.episodeIndex, item.currentTime, '', undefined, item.name);
               })
             }
@@ -228,7 +262,7 @@ struct HistoryPage {
               },
               edgeEffect: SwipeEdgeEffect.Spring
             })
-          }, (item: HistoryItem) => `${item.id}_${item.timeStamp}_${Math.floor(item.currentTime)}_${item.sourceId}_${item.episodeIndex}`)
+          }, (item: HistoryItem) => `${item.id}_${item.timeStamp}_${Math.floor(item.currentTime)}_${item.sourceId}_${item.episodeIndex}_${item.unavailable ? '1' : '0'}`)
         }
         .lanes(Breakpoint.listLanes(this.widthBp), 12)
         .width('100%')
@@ -252,6 +286,7 @@ struct HistoryPage {
       })
       .pullToRefresh(!this.fetchLock)
       .layoutWeight(1)
+      }
     }
     .width('100%')
     .height('100%')

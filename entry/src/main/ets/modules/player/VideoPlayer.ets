@@ -24,7 +24,6 @@ import { PlayerScaleMode } from './PlayerScale';
 
 import { PlayerAv } from './PlayerAv';
 import { PlayerSpeed } from './PlayerSpeed';
-import { ServerCompat } from '../../services/ServerCompat';
 import { AppToast } from '../../common/utils/AppToast';
 
 @Component
@@ -36,6 +35,7 @@ export struct VideoPlayer {
   @Prop initialTime: number = 0;
   @Prop showBack: boolean = false;
   @Prop isFull: boolean = false;
+  @Prop isLive: boolean = false;
   @Prop @Watch('onPrevNextChange') hasPrev: boolean = false;
   @Prop @Watch('onPrevNextChange') hasNext: boolean = false;
   @Prop topInset: number = 0;
@@ -46,6 +46,9 @@ export struct VideoPlayer {
   @Prop @Watch('onPageActiveChange') pageActive: boolean = true;
   @Prop allowAdFilter: boolean = true;
   onEnded?: () => void;
+  onPlayStart?: () => void;
+  onPlaybackError?: (err: string) => void;
+  onReconnect?: () => void;
   onProgress?: (current: number, duration: number) => void;
   onBack?: () => void;
   onPrev?: () => void;
@@ -185,12 +188,42 @@ export struct VideoPlayer {
 
   private setupPlayerAvListener(): void {
     const l = this.playerAv.listener;
-    l.onPrepared = (d) => { if (this.observer) this.observer.handlePrepared(d); this.pipCoord.syncAutoStart(); };
-    l.onStart = () => { if (this.observer) this.observer.handleStart(); this.pipCoord.syncPlayStatus(true); };
+    l.onPrepared = (d) => {
+      if (!this.pageActive && !this.castBridge.isCasting() && !this.isPipActive) {
+        this.state.playRequested = false;
+        this.state.isPlaying = false;
+        this.state.opening = false;
+        this.syncFromState();
+        this.playerAv.pause();
+        return;
+      }
+      if (this.observer) this.observer.handlePrepared(d);
+      this.pipCoord.syncAutoStart();
+    };
+    l.onStart = () => {
+      if (!this.pageActive && !this.castBridge.isCasting() && !this.isPipActive) {
+        this.state.playRequested = false;
+        this.state.isPlaying = false;
+        this.syncFromState();
+        this.playerAv.pause();
+        return;
+      }
+      if (this.observer) this.observer.handleStart();
+      this.pipCoord.syncPlayStatus(true);
+      if (this.onPlayStart) this.onPlayStart();
+    };
     l.onPause = () => { if (this.observer) this.observer.handlePause(); this.pipCoord.syncPlayStatus(false); };
     l.onTime = (t) => { if (this.observer) this.observer.handleTime(t); };
-    l.onFinish = () => { if (this.observer) this.observer.handleFinish(); this.pipCoord.syncPlayStatus(false); };
-    l.onError = (d) => { this.pipCoord.handleError(); if (this.observer) this.observer.handleError(d); };
+    l.onFinish = () => {
+      if (this.isLive) return;
+      if (this.observer) this.observer.handleFinish();
+      this.pipCoord.syncPlayStatus(false);
+    };
+    l.onError = (d) => {
+      this.pipCoord.handleError();
+      if (this.observer) this.observer.handleError(d);
+      if (this.onPlaybackError) this.onPlaybackError(`${d ?? ''}`);
+    };
     l.onAdFilterFallback = () => {
       const keepSec = this.state.currentTime > 0
         ? this.state.currentTime
@@ -243,6 +276,14 @@ export struct VideoPlayer {
       this.closeSpeedDialog(); this.closeCastDialog();
       this.castBridge.syncCastProgressToState(); this.syncFromState();
       if (this.state.currentTime > 0) this.state.emitProgress(this.onProgress, true);
+      if (this.isLive && !this.castBridge.isCasting() && !this.isPipActive) {
+        this.state.playRequested = false;
+        this.state.isPlaying = false;
+        this.state.opening = false;
+        this.syncFromState();
+        this.playerAv.release();
+        return;
+      }
       this.pipCoord.handlePageHide();
     }
   }
@@ -467,7 +508,7 @@ export struct VideoPlayer {
   }
 
   private canDanmakuNow(): boolean {
-    return this.allowDanmaku && ServerCompat.getInstance().canDanmaku && this.filmId.trim().length > 0;
+    return !this.isLive && this.allowDanmaku && this.filmId.trim().length > 0;
   }
 
   private onDanmakuLoadState(next: DanmakuLoadState): void {
@@ -514,7 +555,7 @@ export struct VideoPlayer {
       onBack: this.onBack, onPrev: this.onPrev, onNext: this.onNext,
       onPip: this.pipCoord.enabled ? () => this.pipCoord.startManual() : undefined,
       onDanmakuTap: this.canDanmakuNow() ? () => this.openDanmakuSheet() : undefined,
-      isCasting: () => this.castBridge.isCasting(), canPlay: () => this.state.canPlay(),
+      isCasting: () => this.castBridge.isCasting(), isLive: () => this.isLive, canPlay: () => this.state.canPlay(),
       isPlaying: () => this.state.isPlaying, isReady: () => this.state.ready,
       isOpening: () => this.state.opening, isDragging: () => this.state.dragging,
       setDragging: (d: boolean) => { this.state.dragging = d; },
@@ -572,12 +613,14 @@ export struct VideoPlayer {
         speedLabel: this.speedLabel,
         scaleMode: this.scaleMode,
         isPortrait: this.state.isPortrait(),
+        isLive: this.isLive,
         muted: this.muted,
         canDanmaku: this.canDanmakuNow(),
         danmakuEnabled: this.danmakuEnabled,
         danmakuShortLabel: this.danmakuShortLabel,
         danmakuStatusTone: this.danmakuStatusTone,
         onPick: (idx: number) => {
+          if (this.isLive) return;
           this.actions.speedCtrl.pick(idx);
           this.speedIndex = idx;
           this.speedLabel = this.actions.speedCtrl.label;
@@ -609,7 +652,7 @@ export struct VideoPlayer {
       if (!this.isPipActive) {
         PlayerSkinView({
           reloadToken: this.reloadToken,
-          isFull: this.fullNow(), showHud: this.showHud, showBack: this.showBack, title: this.title,
+          isFull: this.fullNow(), isLive: this.isLive, showHud: this.showHud, showBack: this.showBack, title: this.title,
           playRequested: this.playRequested, isPlaying: this.isPlaying, completed: this.completed,
           opening: this.opening, seeking: this.seeking, stalled: this.stalled, errorText: this.errorText,
           currentTime: this.currentTime, duration: this.duration, muted: this.muted || this.volumeIndex <= 0,
@@ -620,7 +663,15 @@ export struct VideoPlayer {
           feedback: this.feedback, feedbackKind: this.feedbackKind,
           topInset: this.topInset, leftInset: this.leftInset, rightInset: this.rightInset, bottomInset: this.bottomInset,
           edgeHud: this.edgeHud, ready: this.ready, castDeviceName: this.castDeviceName,
-          events: this.actions.buildSkinEvents(this.skinActionHost())
+          events: this.actions.buildSkinEvents(this.skinActionHost()),
+          onReconnect: () => {
+            if (this.onReconnect) {
+              this.onReconnect();
+            } else if (this.videoUrl) {
+              this.resetPlayState();
+              this.remountPlayer();
+            }
+          }
         })
           .width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent).zIndex(80)
       } else {

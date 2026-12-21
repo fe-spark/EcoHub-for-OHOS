@@ -23,7 +23,8 @@ import { HttpClient } from '../common/network/HttpClient';
 import { SiteHeartbeat } from '../services/SiteHeartbeat';
 import { Breakpoint } from '../common/utils/Breakpoint';
 import { AppToast } from '../common/utils/AppToast';
-import { ServerCompat } from '../services/ServerCompat';
+import { SourceProbeResult } from '../services/PlaySourceProbe';
+import { PlaySourcePreferRunner, PreferSnapshot } from '../services/PlaySourcePreferRunner';
 
 @Entry
 @Component
@@ -64,6 +65,13 @@ struct PlayPage {
   @State private danmakuReloadToken: number = 0;
   @State private playReady: boolean = false;
   @StorageLink('SETTING_DANMAKU_ENABLED') private danmakuEnabled: boolean = true;
+  @State private isProbing: boolean = false;
+  @State private probeStatusText: string = '';
+  @State private probeBySourceId: Record<string, SourceProbeResult> = {};
+  @State private probingSourceIds: string[] = [];
+  @State private preferredSourceId: string = '';
+  private preferRunner: PlaySourcePreferRunner = new PlaySourcePreferRunner();
+  private hasProbedForFilm: boolean = false;
   private danmakuSheetDialog: CustomDialogController | null = null;
   @StorageLink('WINDOW_WIDTH') private windowWidth: number = 360;
   @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640;
@@ -157,6 +165,7 @@ struct PlayPage {
     return false;
   }
   aboutToDisappear(): void {
+    this.preferRunner.resetForFilm();
     this.closeDanmakuSheet();
     this.resetDanmakuState();
     if (this.playerFull) this.setPlayerFull(false);
@@ -236,6 +245,10 @@ struct PlayPage {
       this.playReady = true;
       this.persistEnabled = true;
       this.persistHistory();
+      if (!this.hasProbedForFilm && this.sources.length > 1) {
+        this.hasProbedForFilm = true;
+        this.startPreferProbe();
+      }
     } catch (err) {
       if (token !== this.loadToken) return;
       const msg = err instanceof Error ? err.message : '播放数据获取失败';
@@ -263,6 +276,25 @@ struct PlayPage {
     } finally {
       if (token === this.relateToken) this.relateLoading = false;
     }
+  }
+
+  private applyPreferSnapshot(snap: PreferSnapshot): void {
+    this.isProbing = snap.isProbing;
+    this.probeStatusText = snap.statusText;
+    this.probeBySourceId = snap.probeBySourceId;
+    this.probingSourceIds = snap.probingSourceIds;
+    this.preferredSourceId = snap.preferredSourceId;
+  }
+
+  private startPreferProbe(): void {
+    if (this.sources.length <= 1) {
+      return;
+    }
+    this.preferRunner.startProbe({
+      sources: this.sources,
+      episodeIndex: this.episodeIndex,
+      onUpdate: (snap: PreferSnapshot) => this.applyPreferSnapshot(snap)
+    });
   }
 
   private findSource(id: string): PlaySource | null {
@@ -318,6 +350,12 @@ struct PlayPage {
     if (sourceChanged) {
       this.trackPlaySource(sourceId, source);
     }
+    this.preferRunner.probeSingle(
+      this.sources,
+      sourceId,
+      index,
+      (snap: PreferSnapshot) => this.applyPreferSnapshot(snap)
+    );
     this.persistHistory(0, 0);
   }
 
@@ -372,6 +410,8 @@ struct PlayPage {
     this.closeDanmakuSheet();
     this.resetDanmakuState();
     this.playReady = false;
+    this.hasProbedForFilm = false;
+    this.preferRunner.resetForFilm((snap: PreferSnapshot) => this.applyPreferSnapshot(snap));
     this.reportedPlaySources.clear();
     this.filmId = id;
     this.name = '';
@@ -432,7 +472,7 @@ struct PlayPage {
   }
 
   private canDanmakuNow(): boolean {
-    return ServerCompat.getInstance().canDanmaku && this.filmId.trim().length > 0;
+    return this.filmId.trim().length > 0;
   }
 
   private toggleDanmaku(): void {
@@ -579,7 +619,13 @@ struct PlayPage {
       onToggleDanmaku: () => { this.openDanmakuSheet(); },
       onCast: () => { this.castTrigger += 1; },
       onOpenRelated: (film: MovieBasicInfo) => { this.openRelated(film); },
-      onViewAllRelated: () => { this.activeTab = 1; }
+      onViewAllRelated: () => { this.activeTab = 1; },
+      isProbing: this.isProbing,
+      probeStatusText: this.probeStatusText,
+      probeBySourceId: this.probeBySourceId,
+      probingSourceIds: this.probingSourceIds,
+      preferredSourceId: this.preferredSourceId,
+      onRetestPrefer: () => { this.startPreferProbe(); }
     })
   }
 
@@ -673,7 +719,8 @@ struct PlayPage {
     Stack({ alignContent: Alignment.TopStart }) {
       Column() {
         if (this.loading && !this.name) {
-          LoadingView({ label: '正在打开播放页' })
+          LoadingView({ label: '正在打开播放页', fullHeight: true })
+            .layoutWeight(1)
             .padding({
               top: this.topInset,
               bottom: this.bottomInset,
@@ -681,7 +728,8 @@ struct PlayPage {
               right: this.rightInset
             })
         } else if (this.errorText && !this.name) {
-          EmptyState({ title: '当前内容无法播放', subtitle: this.errorText, icon: $r('sys.symbol.play_circle') })
+          EmptyState({ title: '当前内容无法播放', subtitle: this.errorText, icon: $r('sys.symbol.play_circle'), fullHeight: true })
+            .layoutWeight(1)
             .padding({
               top: this.topInset,
               bottom: this.bottomInset,

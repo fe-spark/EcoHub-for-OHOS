@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 
 import { ServerConfigManager } from '../services/ServerConfigManager';
 import { FilmApi } from '../api/FilmApi';
+import { HttpClient } from '../common/network/HttpClient';
 import { AppTheme } from '../common/constants/AppTheme';
 import { WindowBar } from '../common/utils/WindowBar';
 import { AppVersionUtil, AppUpdateInfo } from '../common/utils/AppVersionUtil';
@@ -103,6 +104,20 @@ struct SplashPage {
       } catch (_e) {
       }
       return;
+    }
+
+    if (siteConfig.state !== false && siteConfig.privateAccess) {
+      const authOk = await HttpClient.getInstance().checkPrivateAccessValid(PROBE_TIMEOUT_MS);
+      if (!authOk) {
+        try {
+          this.getUIContext().getRouter().replaceUrl({
+            url: 'pages/LoginPage',
+            params: { required: 'true', hint: '该站点已开启前台需登录访问，请登录账号' }
+          });
+        } catch (_e) {
+        }
+        return;
+      }
     }
 
     // 步骤 4: 检查在开屏耗时内已就绪的 App 版本更新（零等待，未就绪则在主页后台静默更新红点）

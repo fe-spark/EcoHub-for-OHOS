@@ -25,12 +25,14 @@ export interface PlayerSkinEvents {
   onPanCancel: () => void;
   onPip?: () => void;
   onDanmakuTap?: () => void;
+  onReconnect?: () => void;
 }
 
 @Component
 export struct PlayerSkinView {
   @Prop reloadToken: number = 0;
   @Prop isFull: boolean = false;
+  @Prop isLive: boolean = false;
   @Prop showHud: boolean = true;
   @Prop showBack: boolean = false;
   @Prop title: string = '';
@@ -63,11 +65,13 @@ export struct PlayerSkinView {
   @Prop castDeviceName: string = '';
 
   events?: PlayerSkinEvents;
+  onReconnect?: () => void;
 
   build() {
     PlayerSkin({
       reloadToken: this.reloadToken,
       isFull: this.isFull,
+      isLive: this.isLive,
       showHud: this.showHud,
       showBack: this.showBack,
       title: this.title,
@@ -121,7 +125,14 @@ export struct PlayerSkinView {
       onPanEnd: () => { if (this.events) this.events.onPanEnd(); },
       onPanCancel: () => { if (this.events) this.events.onPanCancel(); },
       onPip: () => { if (this.events?.onPip) this.events.onPip(); },
-      onDanmakuTap: () => { if (this.events?.onDanmakuTap) this.events.onDanmakuTap(); }
+      onDanmakuTap: () => { if (this.events?.onDanmakuTap) this.events.onDanmakuTap(); },
+      onReconnect: () => {
+        if (this.onReconnect) {
+          this.onReconnect();
+        } else if (this.events?.onReconnect) {
+          this.events.onReconnect();
+        }
+      }
     })
       .width('100%')
       .height('100%')

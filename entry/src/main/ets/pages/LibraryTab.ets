@@ -23,6 +23,7 @@ export struct LibraryTab {
   @Prop targetCategory: string = '';
   @Prop @Watch('onTargetChange') targetToken: number = 0;
   @Prop isActive: boolean = true;
+  @Prop bottomClearance: number = 0;
 
   @State private tabs: LibraryTabChip[] = [];
   @State private selectedPid: number = 0;
@@ -288,7 +289,7 @@ export struct LibraryTab {
       this.headerView()
 
       if (this.loading && !this.ready) {
-        LoadingView({ label: '正在加载片库' })
+        LoadingView({ label: '正在加载片库', fullHeight: true })
           .width('100%')
           .layoutWeight(1)
           .padding({ left: this.leftInset, right: this.rightInset })
@@ -333,6 +334,7 @@ export struct LibraryTab {
           isActive: this.isActive,
           topHeaderHeight: 0,
           embedded: true,
+          bottomClearance: this.bottomClearance,
           onReset: () => {
             this.selectedCategory = '';
             this.tabsCollapsed = false;

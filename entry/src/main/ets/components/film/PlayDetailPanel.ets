@@ -1,12 +1,13 @@
 import { MovieBasicInfo, MovieDescriptor, MovieUrlInfo, PlaySource } from '../../types/FilmModels';
 import { AppTheme } from '../../common/constants/AppTheme';
-import { Breakpoint } from '../../common/utils/Breakpoint';
 import { AppIcon } from '../common/AppIcon';
 import { FilmDetailHeader } from './FilmDetailHeader';
 import { EpisodeEntry, PlayEpisodeHelper, PlaySourceStrip } from './PlayGroupBar';
 import { PlayEpisodeSheet } from './PlayEpisodeSheet';
-import { FilmCard } from './FilmCard';
+import { PlaySourcePreferBar } from './PlaySourcePreferBar';
+import { PlayRelatedSection } from './PlayRelatedSection';
 import { DanmakuStatusTone } from '../../modules/player/DanmakuStatus';
+import { SourceProbeResult } from '../../services/PlaySourceProbe';
 
 /**
  * 播放页详情面板：紧凑头部 + 播放源条 + 横向单行速选 + 半屏抽屉 + 相关推荐
@@ -41,9 +42,14 @@ export struct PlayDetailPanel {
   onCast?: () => void;
   onOpenRelated?: (film: MovieBasicInfo) => void;
   onViewAllRelated?: () => void;
+  @Prop isProbing: boolean = false;
+  @Prop probeStatusText: string = '';
+  @Prop probeBySourceId: Record<string, SourceProbeResult> = {};
+  @Prop probingSourceIds: string[] = [];
+  @Prop preferredSourceId: string = '';
+  onRetestPrefer?: () => void;
 
   @State private isReversed: boolean = false;
-  @StorageLink('WIDTH_BP') private widthBp: string = 'sm';
   private sourceScroller: Scroller = new Scroller();
   private episodeScroller: Scroller = new Scroller();
   private episodeDialog: CustomDialogController | null = null;
@@ -94,6 +100,7 @@ export struct PlayDetailPanel {
   private onPlayIndexChange(): void {
     if (this.viewingSourceId === this.playingSourceId) {
       Promise.resolve().then(() => {
+        this.syncSourceBar(true);
         this.syncEpisodeBar(true);
       });
     }
@@ -173,11 +180,6 @@ export struct PlayDetailPanel {
         initReversed: this.isReversed,
         isSplit: this.isSplit,
         remarks: this.descriptor?.remarks || '',
-        onViewSource: (id: string) => {
-          if (this.onViewSource) {
-            this.onViewSource(id);
-          }
-        },
         onSelectEpisode: (sourceId: string, index: number) => {
           if (this.onSelectEpisode) {
             this.onSelectEpisode(sourceId, index);
@@ -329,100 +331,6 @@ export struct PlayDetailPanel {
     .alignItems(HorizontalAlign.Start)
   }
 
-  private relatedCols(): number {
-    return this.isSplit ? 3 : Breakpoint.gridCols(this.widthBp);
-  }
-
-  private relatedRowIds(cols: number): number[] {
-    return Array.from({ length: Math.ceil(this.related.length / cols) }, (_v: Object, i: number) => i);
-  }
-
-  private relatedColIds(cols: number): number[] {
-    return Array.from({ length: cols }, (_v: Object, i: number) => i);
-  }
-
-  @Builder
-  relatedCell(idx: number) {
-    if (idx < this.related.length) {
-      Column() {
-        FilmCard({
-          film: this.related[idx],
-          onClickCard: (clicked: MovieBasicInfo) => {
-            if (this.onOpenRelated) {
-              this.onOpenRelated(clicked);
-            }
-          }
-        }).width('100%')
-      }.layoutWeight(1)
-    } else {
-      Column().layoutWeight(1)
-    }
-  }
-
-  @Builder
-  relatedSection() {
-    Column() {
-      Row() {
-        Text(this.relatedTitle)
-          .fontSize(AppTheme.FONT_MD)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(AppTheme.TEXT_PRIMARY)
-          .layoutWeight(1)
-
-        if (this.isSplit && this.onViewAllRelated && this.related.length > 0) {
-          Row({ space: 2 }) {
-            Text('全部')
-              .fontSize(AppTheme.FONT_SM)
-              .fontColor(AppTheme.TEXT_MUTED)
-            AppIcon({
-              src: $r('sys.symbol.chevron_right'),
-              iconSize: 11,
-              color: AppTheme.TEXT_MUTED
-            })
-          }
-          .padding({ left: 8, top: 4, bottom: 4 })
-          .onClick(() => {
-            if (this.onViewAllRelated) {
-              this.onViewAllRelated();
-            }
-          })
-        }
-      }
-      .width('100%')
-      .padding({ left: 12, right: 12, top: 14, bottom: 10 })
-
-      if (this.relateLoading && this.related.length === 0) {
-        Row() {
-          LoadingProgress().width(18).height(18).color(AppTheme.ACCENT)
-          Text('加载中...')
-            .fontSize(AppTheme.FONT_SM)
-            .fontColor(AppTheme.TEXT_MUTED)
-            .margin({ left: 8 })
-        }
-        .width('100%')
-        .justifyContent(FlexAlign.Center)
-        .padding({ top: 12, bottom: 18 })
-      } else {
-        Column({ space: 12 }) {
-          ForEach(this.relatedRowIds(this.relatedCols()), (row: number) => {
-            Row({ space: 8 }) {
-              ForEach(this.relatedColIds(this.relatedCols()), (col: number) => {
-                this.relatedCell(row * this.relatedCols() + col)
-              }, (col: number) => `rel_cell_${this.filmId}_${this.relatedCols()}_${row}_${col}`)
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Top)
-          }, (row: number) => `rel_row_${this.filmId}_${this.relatedCols()}_${row}`)
-        }
-        .width('100%')
-        .padding({ left: 12, right: 12, bottom: 16 })
-      }
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-    .margin({ top: 4 })
-  }
-
   build() {
     List() {
       ListItem() {
@@ -456,10 +364,26 @@ export struct PlayDetailPanel {
 
             if (this.sources.length > 0) {
               Column() {
+                if (this.sources.length > 1) {
+                  PlaySourcePreferBar({
+                    sourceCount: this.sources.length,
+                    isProbing: this.isProbing,
+                    statusText: this.probeStatusText,
+                    onRetest: () => {
+                      if (this.onRetestPrefer) {
+                        this.onRetestPrefer();
+                      }
+                    }
+                  })
+                }
                 PlaySourceStrip({
                   sources: this.sources,
                   viewingSourceId: this.effectiveViewingSourceId(),
                   sourceScroller: this.sourceScroller,
+                  probeBySourceId: this.probeBySourceId,
+                  probingSourceIds: this.probingSourceIds,
+                  preferredSourceId: this.preferredSourceId,
+                  isProbing: this.isProbing,
                   onViewSource: (id: string) => {
                     if (this.onViewSource) {
                       this.onViewSource(id);
@@ -467,7 +391,7 @@ export struct PlayDetailPanel {
                   }
                 })
               }
-              .margin({ top: 12, bottom: 8 })
+              .margin({ top: this.sources.length > 1 ? 0 : 12, bottom: 8 })
               .onAppear(() => {
                 this.syncSourceBar(false);
               })
@@ -481,7 +405,15 @@ export struct PlayDetailPanel {
 
       if (this.related.length > 0 || this.relateLoading) {
         ListItem() {
-          this.relatedSection()
+          PlayRelatedSection({
+            filmId: this.filmId,
+            related: this.related,
+            relateLoading: this.relateLoading,
+            relatedTitle: this.relatedTitle,
+            isSplit: this.isSplit,
+            onOpenRelated: this.onOpenRelated,
+            onViewAllRelated: this.onViewAllRelated
+          })
         }
       }
     }

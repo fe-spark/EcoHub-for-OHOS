@@ -288,7 +288,7 @@ export struct DailyUpdatePane {
   build() {
     Stack({ alignContent: Alignment.BottomEnd }) {
       if (this.loading && this.films.length === 0) {
-        LoadingView({ label: '正在加载今日更新' })
+        LoadingView({ label: '正在加载今日更新', fullHeight: true })
           .width('100%')
           .height('100%')
           .padding({ top: this.headerHeight })

@@ -10,6 +10,7 @@ import { DanmakuStatusDot, DanmakuStatusTone } from './DanmakuStatus';
 export struct PlayerSkin {
   @Prop reloadToken: number = 0;
   @Prop isFull: boolean = false;
+  @Prop isLive: boolean = false;
   @Prop showHud: boolean = true;
   @Prop showBack: boolean = false;
   @Prop title: string = '';
@@ -29,6 +30,7 @@ export struct PlayerSkin {
   @Prop danmakuStatusText: string = '';
   @Prop danmakuStatusTone: string = DanmakuStatusTone.NONE;
   onDanmakuTap?: () => void;
+  onReconnect?: () => void;
   @State private controlRowWidth: number = 0;
   @Prop hasPrev: boolean = false;
   @Prop hasNext: boolean = false;
@@ -264,13 +266,13 @@ export struct PlayerSkin {
     if (this.hasPrev || this.hasNext) {
       PlayerLabelBtn({
         src: $r('sys.symbol.backward_end_fill'),
-        label: '上集',
+        label: this.isLive ? '上一台' : '上集',
         canTap: this.hasPrev,
         onTap: this.onPrev
       })
       PlayerLabelBtn({
         src: $r('sys.symbol.forward_end_fill'),
-        label: '下集',
+        label: this.isLive ? '下一台' : '下集',
         canTap: this.hasNext,
         onTap: this.onNext
       })
@@ -281,15 +283,39 @@ export struct PlayerSkin {
   bottomBar() {
     if (this.showBottom()) {
       Column({ space: 4 }) {
-        // 1. 顶层通栏进度条（100% 满宽自由拖拽，彻底解决挤压与误触）
-        this.sliderBar()
+        if (!this.isLive) {
+          this.sliderBar()
+        }
 
-        // 2. 底部控制栏（左侧播控与时间，中间弹性留白，右侧功能群组）
         Row() {
-          // 左侧控制群组：播放/暂停、下一集、时间刻度
           Row({ space: 4 }) {
             this.playToggle(36, 22)
-            this.timeBlock(this.compact())
+            if (this.isLive) {
+              if (this.onReconnect) {
+                PlayerIconBtn({
+                  src: $r('sys.symbol.arrow_counterclockwise'),
+                  iconSize: 18,
+                  boxSize: 32,
+                  onTap: this.onReconnect
+                })
+              }
+              Row({ space: 4 }) {
+                Column()
+                  .width(5)
+                  .height(5)
+                  .borderRadius(2.5)
+                  .backgroundColor('#FFFFFF')
+                Text('LIVE')
+                  .fontSize(10)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#FFFFFF')
+              }
+              .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+              .borderRadius(999)
+              .backgroundColor('rgba(255, 77, 79, 0.85)')
+            } else {
+              this.timeBlock(this.compact())
+            }
           }
           .alignItems(VerticalAlign.Center)
 
@@ -329,7 +355,7 @@ export struct PlayerSkin {
               iconSize: this.compact() ? 18 : 20,
               boxSize: this.compact() ? 34 : 36,
               canTap: this.ready,
-              iconColor: (this.speedLabel !== '1.0x' || this.scaleLabel !== '适应' || this.muted)
+              iconColor: ((!this.isLive && this.speedLabel !== '1.0x') || this.scaleLabel !== '适应' || this.muted)
                 ? AppTheme.ACCENT
                 : '#FFFFFF',
               onTap: this.onSpeed
@@ -385,7 +411,7 @@ export struct PlayerSkin {
   centerPlay() {
     if (this.showCenterPlay()) {
       Row({ space: 28 }) {
-        if (this.isFull) {
+        if (this.isFull && !this.isLive) {
           PlayerTextBtn({ label: '-10', boxSize: 48, onTap: this.onSeekBack })
         }
         PlayerIconBtn({
@@ -396,7 +422,7 @@ export struct PlayerSkin {
           prominent: true,
           onTap: this.onPlay
         })
-        if (this.isFull) {
+        if (this.isFull && !this.isLive) {
           PlayerTextBtn({ label: '+10', boxSize: 48, onTap: this.onSeekForward })
         }
       }

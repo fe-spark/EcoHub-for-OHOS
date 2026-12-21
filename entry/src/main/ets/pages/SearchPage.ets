@@ -350,7 +350,7 @@ struct SearchPage {
       }
 
       if (this.loading) {
-        LoadingView({ label: this.source ? '正在搜索该采集源' : '正在搜索' })
+        LoadingView({ label: this.source ? '正在搜索该采集源' : '正在搜索', fullHeight: true }).layoutWeight(1)
       } else if (this.errorText) {
         Refresh({ refreshing: $$this.refreshing }) {
           Scroll() {

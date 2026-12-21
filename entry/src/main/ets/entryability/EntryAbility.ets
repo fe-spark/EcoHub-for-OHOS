@@ -1,7 +1,6 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { Breakpoint } from '../common/utils/Breakpoint';
-import { HistoryManager } from '../services/HistoryManager';
 import { ServerConfigManager } from '../services/ServerConfigManager';
 import { AppSettingsManager } from '../services/AppSettingsManager';
 import { ClipboardSniffer } from '../common/utils/ClipboardSniffer';
@@ -60,7 +59,6 @@ export default class EntryAbility extends UIAbility {
       FilmApi.onConfigChange((config: BasicConfig) => {
         TelemetryReporter.getInstance().syncConfig(config.telemetry);
       });
-      return HistoryManager.migrateLegacy();
     }).then(() => {
       windowStage.loadContent('pages/SplashPage', (err) => {
         if (err.code) {
