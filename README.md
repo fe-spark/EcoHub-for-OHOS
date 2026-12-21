@@ -20,15 +20,9 @@
 
 ## 界面预览
 
-<div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px;">
-  <img src="./docs/screenshots/recommend.jpg" alt="推荐首页" width="130" style="border-radius: 8px;" />
-  <img src="./docs/screenshots/charts.jpg" alt="热门榜单" width="130" style="border-radius: 8px;" />
-  <img src="./docs/screenshots/library.jpg" alt="片库筛选" width="130" style="border-radius: 8px;" />
-  <img src="./docs/screenshots/play.jpg" alt="播放与多线路测速" width="130" style="border-radius: 8px;" />
-  <img src="./docs/screenshots/live.jpg" alt="电视直播" width="130" style="border-radius: 8px;" />
-  <img src="./docs/screenshots/profile.jpg" alt="个人中心" width="130" style="border-radius: 8px;" />
-</div>
-<p align="center"><sub>推荐首页 · 热门榜单 · 片库筛选 · 播放与多线路测速 · 电视直播 · 个人中心</sub></p>
+<p align="center">
+  <img src="./docs/screenshots/preview.png" alt="EcoHub 界面预览：推荐首页、热门榜单、片库筛选、播放与测速、电视直播、个人中心" width="100%" />
+</p>
 
 ## 下载安装
 
