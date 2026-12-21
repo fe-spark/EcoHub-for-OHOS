@@ -108,7 +108,7 @@ export class NavUtil {
     }
   }
 
-  static openLivePlay(uiContext?: UIContext): void {
+  static openLive(uiContext?: UIContext): void {
     try {
       const r = NavUtil.getRouter(uiContext);
       if (r) {

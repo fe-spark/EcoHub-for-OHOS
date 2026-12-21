@@ -8,7 +8,6 @@ import { AppTheme } from '../common/constants/AppTheme';
 import { RecommendTab } from './RecommendTab';
 import { ChartsTab } from './ChartsTab';
 import { LibraryTab } from './LibraryTab';
-import { LiveTab } from './LiveTab';
 import { ProfileTab } from './ProfileTab';
 import { AppIcon } from '../components/common/AppIcon';
 import { NavUtil } from '../common/utils/NavUtil';
@@ -25,8 +24,7 @@ enum MainTabId {
   RECOMMEND = 0,
   CHARTS = 1,
   LIBRARY = 2,
-  LIVE = 3,
-  PROFILE = 4,
+  PROFILE = 3,
 }
 
 @Entry
@@ -47,7 +45,7 @@ struct Index {
   };
   private hasDismissedNotice: boolean = false;
   private currentNoticeKey: string = '';
-  @State private tabReady: boolean[] = [true, false, false, false, false];
+  @State private tabReady: boolean[] = [true, false, false, false];
   @State private libraryTargetPid: number = 0;
   @State private libraryTargetCategory: string = '';
   @State private libraryTargetToken: number = 0;
@@ -414,9 +412,6 @@ struct Index {
             }
             if (this.tabReady[MainTabId.CHARTS]) {
               ChartsTab({
-                onOpenSearch: () => {
-                  NavUtil.openSearch();
-                },
                 onOpenLibrary: (pid: number) => {
                   this.openLibrary(pid);
                 }
@@ -439,12 +434,6 @@ struct Index {
                 .hitTestBehavior(this.currentTab === MainTabId.LIBRARY ? HitTestMode.Default : HitTestMode.None)
                 .zIndex(this.currentTab === MainTabId.LIBRARY ? 1 : 0)
             }
-            if (this.tabReady[MainTabId.LIVE]) {
-              LiveTab()
-                .visibility(this.currentTab === MainTabId.LIVE ? Visibility.Visible : Visibility.Hidden)
-                .hitTestBehavior(this.currentTab === MainTabId.LIVE ? HitTestMode.Default : HitTestMode.None)
-                .zIndex(this.currentTab === MainTabId.LIVE ? 1 : 0)
-            }
             if (this.tabReady[MainTabId.PROFILE]) {
               ProfileTab()
                 .padding({ top: this.topInset, left: this.leftInset, right: this.rightInset })
@@ -461,7 +450,6 @@ struct Index {
               this.tabItem(MainTabId.RECOMMEND, '推荐', $r('sys.symbol.house'), $r('sys.symbol.house_fill'))
               this.tabItem(MainTabId.CHARTS, '榜单', $r('sys.symbol.flame'), $r('sys.symbol.flame_fill'))
               this.tabItem(MainTabId.LIBRARY, '片库', $r('sys.symbol.film'), $r('sys.symbol.play_square_stack_fill'))
-              this.tabItem(MainTabId.LIVE, '直播', $r('sys.symbol.play_circle'), $r('sys.symbol.play_circle_fill'))
               this.tabItem(MainTabId.PROFILE, '我的', $r('sys.symbol.person'), $r('sys.symbol.person_fill'), this.hasAppUpdate)
             }
             .width('100%')

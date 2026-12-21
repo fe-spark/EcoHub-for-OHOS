@@ -14,6 +14,7 @@ struct SettingsPage {
   @StorageLink('SETTING_AUTO_PLAY_NEXT') private autoPlayNext: boolean = true;
   @StorageLink('SETTING_CLIPBOARD_SNIFFER') private clipboardSniffer: boolean = true;
   @StorageLink('SETTING_AD_FILTER') private adFilterEnabled: boolean = false;
+  @StorageLink('SETTING_SHOW_HOME_LIVE_FAB') private showHomeLiveFab: boolean = true;
   @State private cacheSize: string = '0.0 MB';
   @State private topInset: number = 0;
   @State private bottomInset: number = 16;
@@ -238,6 +239,34 @@ struct SettingsPage {
 
               this.cardDivider()
               */
+
+              // 2.1 推荐页显示直播入口
+              Row() {
+                Column({ space: 4 }) {
+                  Text('推荐页显示直播入口')
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(AppTheme.TEXT_PRIMARY)
+                  Text('在推荐页右下角展示悬浮直播按钮')
+                    .fontSize(12)
+                    .fontColor(AppTheme.TEXT_MUTED)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                .margin({ right: 12 })
+
+                Toggle({ type: ToggleType.Switch, isOn: this.showHomeLiveFab })
+                  .selectedColor(AppTheme.ACCENT)
+                  .switchPointColor(Color.White)
+                  .onChange((isOn: boolean) => {
+                    AppSettingsManager.getInstance().setShowHomeLiveFab(isOn);
+                  })
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+              .alignItems(VerticalAlign.Center)
+
+              this.cardDivider()
 
               // 2.2 清理缓存
               Row() {

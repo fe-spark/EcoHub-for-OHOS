@@ -1,5 +1,6 @@
 import { AppTheme } from '../../common/constants/AppTheme';
 import { LiveChannelItem, LiveGroupItem } from '../../types/LiveModels';
+import { AppIcon } from '../common/AppIcon';
 import { EmptyState } from '../common/EmptyState';
 import { LiveChannelLogo } from './LiveControlPanel';
 
@@ -24,6 +25,7 @@ export struct LiveChannelPanel {
   onSelectChannel: (ch: LiveChannelItem) => void = () => {};
   onLoadMore: () => void = () => {};
   @Prop @Watch('onFocusToken') focusToken: number = 0;
+  @State private searchFocused: boolean = false;
   private groupScroller: Scroller = new Scroller();
   private listScroller: Scroller = new Scroller();
 
@@ -81,28 +83,64 @@ export struct LiveChannelPanel {
 
   build() {
     Column() {
-      Row({ space: 8 }) {
-        TextInput({ placeholder: '搜索频道名或分组', text: this.keyword })
-          .layoutWeight(1)
-          .height(36)
-          .fontSize(13)
-          .fontColor(AppTheme.TEXT_PRIMARY)
-          .placeholderColor(AppTheme.TEXT_MUTED)
-          .backgroundColor(AppTheme.BG_CARD)
-          .borderRadius(AppTheme.RADIUS_PILL)
-          .border({ width: 0.6, color: AppTheme.BORDER })
-          .padding({ left: 12, right: 12 })
-          .onChange((val: string) => {
-            this.onKeywordChange(val);
+      Row() {
+        Row() {
+          AppIcon({
+            src: $r('sys.symbol.magnifyingglass'),
+            iconSize: 17,
+            color: this.searchFocused ? AppTheme.ACCENT : AppTheme.TEXT_MUTED
           })
+          TextInput({ placeholder: '搜索频道名或分组', text: this.keyword })
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(13.5)
+            .fontColor(AppTheme.TEXT_PRIMARY)
+            .placeholderColor(AppTheme.TEXT_MUTED)
+            .caretColor(AppTheme.ACCENT)
+            .backgroundColor(Color.Transparent)
+            .cancelButton({ style: CancelButtonStyle.INVISIBLE })
+            .padding({ left: 8, right: 6 })
+            .enterKeyType(EnterKeyType.Search)
+            .onFocus(() => {
+              this.searchFocused = true;
+            })
+            .onBlur(() => {
+              this.searchFocused = false;
+            })
+            .onChange((val: string) => {
+              this.onKeywordChange(val);
+            })
 
-        Text(`${this.filteredTotal}/${this.totalChannels}`)
-          .fontSize(11.5)
-          .fontColor(AppTheme.TEXT_MUTED)
+          if (this.keyword.length > 0) {
+            Row() {
+              AppIcon({
+                src: $r('sys.symbol.xmark_circle_fill'),
+                iconSize: 16,
+                color: AppTheme.TEXT_MUTED
+              })
+            }
+            .width(30)
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              this.onKeywordChange('');
+            })
+          }
+        }
+        .width('100%')
+        .height(40)
+        .padding({ left: 13, right: 6 })
+        .backgroundColor(AppTheme.BG_CARD)
+        .borderRadius(AppTheme.RADIUS_PILL)
+        .border({
+          width: this.searchFocused ? 0.9 : 0.6,
+          color: this.searchFocused ? 'rgba(250, 140, 22, 0.55)' : AppTheme.BORDER
+        })
+        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
-      .padding({ left: AppTheme.SPACE_LG, right: AppTheme.SPACE_LG, top: 10, bottom: 8 })
-      .alignItems(VerticalAlign.Center)
+      .padding({ left: AppTheme.SPACE_LG, right: AppTheme.SPACE_LG, top: 8, bottom: 10 })
 
       if (this.groups.length > 0) {
         List({ space: 8, scroller: this.groupScroller }) {

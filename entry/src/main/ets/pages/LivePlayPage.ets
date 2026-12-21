@@ -3,6 +3,8 @@ import { AppTheme } from '../common/constants/AppTheme';
 import { HttpClient } from '../common/network/HttpClient';
 import { AppOrientation } from '../common/utils/AppOrientation';
 import { AppToast } from '../common/utils/AppToast';
+import { AppIcon } from '../components/common/AppIcon';
+import { EmptyState } from '../components/common/EmptyState';
 import { LIVE_ALL_GROUP, LiveChannelPanel } from '../components/live/LiveChannelPanel';
 import { LiveControlPanel } from '../components/live/LiveControlPanel';
 import { pickNextFallbackStreamIndex } from '../components/live/LiveStreamSwitch';
@@ -11,23 +13,10 @@ import { VideoPlayer } from '../modules/player/VideoPlayer';
 import { LiveFeedStore } from '../services/LiveFeedStore';
 import { LiveProbeRunner, LiveProbeSnapshot } from '../services/LiveProbeRunner';
 import { SourceProbeResult } from '../services/PlaySourceProbe';
+import { SourceGuard } from '../services/SourceGuard';
 import { LiveChannelItem, LiveChannelsPage, LiveGroupItem, LiveStreamItem } from '../types/LiveModels';
 
-export const LIVE_PLAY_SNAPSHOT_KEY = 'LIVE_PLAY_SNAPSHOT';
-export const LIVE_LAST_CHANNEL_KEY = 'LIVE_LAST_CHANNEL_KEY';
-
-export interface LivePlaySnapshot {
-  channel: LiveChannelItem;
-  groups: LiveGroupItem[];
-  channels: LiveChannelItem[];
-  activeGroup: string;
-  keyword: string;
-  totalChannels: number;
-  filteredTotal: number;
-  page: number;
-  hasMore: boolean;
-}
-
+/** 电视直播二级播放页（进入即加载频道并起播；退出即销毁播放器与测速任务） */
 @Entry
 @Component
 struct LivePlayPage {
@@ -52,8 +41,9 @@ struct LivePlayPage {
   @State private totalChannels: number = 0;
   @State private filteredTotal: number = 0;
   @State private hasMore: boolean = false;
-  @State private loading: boolean = false;
+  @State private loading: boolean = true;
   @State private loadingMore: boolean = false;
+  @State private errorText: string = '';
   @State private preferEnabled: boolean = true;
   @State private isProbing: boolean = false;
   @State private probingIndexes: number[] = [];
@@ -67,29 +57,17 @@ struct LivePlayPage {
   private debounceTimer: number = -1;
   private debouncedKeyword: string = '';
   private lastTrackedKey: string = '';
+  private reconnectCb: () => void = () => {};
 
   aboutToAppear(): void {
-    const snap = AppStorage.get<LivePlaySnapshot>(LIVE_PLAY_SNAPSHOT_KEY);
-    if (!snap) {
-      this.goBack();
-      return;
-    }
-    this.groups = snap.groups.slice();
-    this.channels = snap.channels.slice();
-    this.activeChannel = snap.channel;
-    this.activeGroup = snap.activeGroup;
-    this.keyword = snap.keyword;
-    this.debouncedKeyword = snap.keyword;
-    this.totalChannels = snap.totalChannels;
-    this.filteredTotal = snap.filteredTotal;
-    this.page = snap.page;
-    this.hasMore = snap.hasMore;
-    AppStorage.setOrCreate<string>(LIVE_LAST_CHANNEL_KEY, snap.channel.key);
-    AppStorage.delete(LIVE_PLAY_SNAPSHOT_KEY);
-
-    if (this.preferEnabled && snap.channel.streams.length > 1) {
-      this.startProbe(snap.channel.streams, false);
-    }
+    this.reconnectCb = () => {
+      this.activeChannel = null;
+      this.lastTrackedKey = '';
+      this.probeRunner.resetForChannel();
+      this.refreshList();
+    };
+    SourceGuard.onReconnect(this.reconnectCb);
+    this.loadPage(1, false, this.activeGroup, '', false);
   }
 
   aboutToDisappear(): void {
@@ -99,6 +77,7 @@ struct LivePlayPage {
     }
     this.feedStore.cancelPending();
     this.probeRunner.abort();
+    SourceGuard.offReconnect(this.reconnectCb);
     if (this.isFullscreen) {
       this.setFullscreen(false);
     }
@@ -165,16 +144,25 @@ struct LivePlayPage {
     );
   }
 
+  private refreshList(): void {
+    this.feedStore.clearCache();
+    this.loadPage(1, false, this.activeGroup, this.debouncedKeyword, true);
+  }
+
   private async loadPage(targetPage: number, append: boolean, group: string, keyword: string, force: boolean): Promise<boolean> {
     if (append) {
       this.loadingMore = true;
     } else {
       this.loading = true;
+      this.errorText = '';
     }
     const res = await this.feedStore.fetchPage(targetPage, append, group, LIVE_ALL_GROUP, keyword, force);
     if (!res.ok) {
-      this.loading = false;
-      this.loadingMore = false;
+      if (res.errorText !== undefined) {
+        this.loading = false;
+        this.loadingMore = false;
+        this.errorText = res.errorText;
+      }
       return false;
     }
     if (res.localMatched) {
@@ -184,6 +172,7 @@ struct LivePlayPage {
       this.hasMore = false;
       this.loading = false;
       this.loadingMore = false;
+      this.errorText = '';
       return true;
     }
     if (res.payload) {
@@ -201,6 +190,7 @@ struct LivePlayPage {
     this.hasMore = data.hasMore;
     this.loading = false;
     this.loadingMore = false;
+    this.errorText = '';
     if (append) {
       const seen = new Set<string>(this.channels.map((c: LiveChannelItem) => c.key));
       const merged = this.channels.slice();
@@ -208,8 +198,21 @@ struct LivePlayPage {
         if (!seen.has(data.channels[i].key)) merged.push(data.channels[i]);
       }
       this.channels = merged;
-    } else {
-      this.channels = data.channels;
+      return;
+    }
+    this.channels = data.channels;
+    const current = this.activeChannel;
+    if (current) {
+      const matched = data.channels.find((c: LiveChannelItem) => c.key === current.key);
+      if (matched) {
+        this.activeChannel = matched;
+        return;
+      }
+    }
+    if (!current && data.channels.length > 0) {
+      this.selectChannel(data.channels[0]);
+    } else if (data.totalChannels === 0) {
+      this.activeChannel = null;
     }
   }
 
@@ -239,7 +242,6 @@ struct LivePlayPage {
     this.activeChannel = ch;
     this.streamIndex = 0;
     this.reloadToken += 1;
-    AppStorage.setOrCreate<string>(LIVE_LAST_CHANNEL_KEY, ch.key);
     if (this.preferEnabled && ch.streams.length > 1) {
       this.startProbe(ch.streams, false);
     }
@@ -292,6 +294,36 @@ struct LivePlayPage {
     if (!ch || this.lastTrackedKey === ch.key) return;
     this.lastTrackedKey = ch.key;
     HttpClient.getInstance().trackView('live', ch.name, '/live', '', ch.groupName, ch.name);
+  }
+
+  @Builder
+  stateHeader() {
+    Row({ space: 6 }) {
+      Row() {
+        AppIcon({ src: $r('sys.symbol.chevron_left'), iconSize: 20, color: AppTheme.TEXT_PRIMARY })
+      }
+      .width(36).height(36).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+      .onClick(() => this.goBack())
+
+      Text('电视直播')
+        .fontSize(18).fontWeight(FontWeight.Bold).fontColor(AppTheme.TEXT_PRIMARY)
+    }
+    .width('100%').height(46).alignItems(VerticalAlign.Center)
+    .padding({ left: 6, right: AppTheme.SPACE_LG })
+  }
+
+  @Builder
+  emptyOverlay(title: string, subtitle: string, actionText: string) {
+    Column() {
+      this.stateHeader()
+      Column() {
+        EmptyState({ title, subtitle, actionText, onAction: () => this.refreshList() })
+      }
+      .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+    }
+    .width('100%').height('100%')
+    .padding({ top: this.topInset, left: this.leftInset, right: this.rightInset })
+    .backgroundColor(AppTheme.BG)
   }
 
   @Builder
@@ -414,45 +446,54 @@ struct LivePlayPage {
   }
 
   build() {
-    Row() {
+    if (this.loading && this.totalChannels === 0) {
       Column() {
+        this.stateHeader()
+        Column() { LoadingProgress().color(AppTheme.ACCENT).width(36).height(36) }
+          .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      }
+      .width('100%').height('100%')
+      .padding({ top: this.topInset, left: this.leftInset, right: this.rightInset })
+      .backgroundColor(AppTheme.BG)
+      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+    } else if (this.errorText && this.totalChannels === 0) {
+      this.emptyOverlay('直播加载失败', this.errorText, '重试')
+    } else if (this.totalChannels === 0) {
+      this.emptyOverlay('暂无可用直播频道', '请先在站点后台配置并启用直播源', '刷新')
+    } else {
+      Row() {
         Column() {
-          this.playerView()
-        }
-        .width('100%')
-        .layoutWeight(!this.isFullscreen && this.isLandscape() ? 1 : 0)
-        .height(this.isFullscreen ? '100%' : undefined)
-        .aspectRatio(this.isFullscreen || this.isLandscape() ? undefined : 16 / 9)
-        .backgroundColor('#000000')
+          Column() { this.playerView() }
+            .width('100%')
+            .layoutWeight(!this.isFullscreen && this.isLandscape() ? 1 : 0)
+            .height(this.isFullscreen ? '100%' : undefined)
+            .aspectRatio(this.isFullscreen || this.isLandscape() ? undefined : 16 / 9)
+            .backgroundColor('#000000')
 
-        if (!this.isFullscreen) {
-          this.controlPanelView()
-          if (!this.isLandscape()) {
-            Column() { this.channelPanelView() }
-              .width('100%')
-              .layoutWeight(1)
+          if (!this.isFullscreen) {
+            this.controlPanelView()
+            if (!this.isLandscape()) {
+              Column() { this.channelPanelView() }.width('100%').layoutWeight(1)
+            }
           }
         }
-      }
-      .layoutWeight(1)
-      .height('100%')
-      .backgroundColor(this.isFullscreen ? '#000000' : AppTheme.BG)
-      .padding(this.isFullscreen
-        ? { top: 0, left: 0 }
-        : { top: this.topInset, left: this.isLandscape() ? this.leftInset : 0 })
+        .layoutWeight(1).height('100%')
+        .backgroundColor(this.isFullscreen ? '#000000' : AppTheme.BG)
+        .padding(this.isFullscreen
+          ? { top: 0, left: 0 }
+          : { top: this.topInset, left: this.isLandscape() ? this.leftInset : 0 })
 
-      if (!this.isFullscreen && this.isLandscape()) {
-        Column() { this.channelPanelView() }
-          .width(320)
-          .height('100%')
-          .padding({ top: this.topInset, right: this.rightInset })
-          .backgroundColor(AppTheme.BG_ELEVATED)
-          .border({ width: { left: 0.6 }, color: AppTheme.BORDER_SOLID })
+        if (!this.isFullscreen && this.isLandscape()) {
+          Column() { this.channelPanelView() }
+            .width(320).height('100%')
+            .padding({ top: this.topInset, right: this.rightInset })
+            .backgroundColor(AppTheme.BG_ELEVATED)
+            .border({ width: { left: 0.6 }, color: AppTheme.BORDER_SOLID })
+        }
       }
+      .width('100%').height('100%')
+      .backgroundColor(this.isFullscreen ? '#000000' : AppTheme.BG)
+      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(this.isFullscreen ? '#000000' : AppTheme.BG)
-    .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
   }
 }

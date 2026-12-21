@@ -117,7 +117,7 @@ export struct ProfileTab {
 
   private accountSubLabel(): string {
     if (!this.isLoggedIn) {
-      return '登录后可访问私有站点';
+      return '同步当前源收藏与历史';
     }
     const label = this.accountLabel();
     if (this.authUser && this.authUser.email && this.authUser.email !== label) {
@@ -471,6 +471,13 @@ export struct ProfileTab {
         .margin({ bottom: AppTheme.SPACE_LG })
 
         Column() {
+          Column() {
+            this.menuRow($r('sys.symbol.play_circle'), '电视直播')
+          }
+          .onClick(() => {
+            NavUtil.openLive(this.getUIContext());
+          })
+          this.menuLine()
           Column() {
             this.menuRow($r('sys.symbol.play_circle_fill'), '自定义播放')
           }
