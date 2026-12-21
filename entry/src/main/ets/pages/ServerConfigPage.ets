@@ -11,6 +11,7 @@ import { BackIcon } from '../components/common/BackIcon';
 import { ServerHistoryDialog } from '../components/dialogs/ServerHistoryDialog';
 import { ServerConfigFormCard } from '../components/server/ServerConfigFormCard';
 import { ServerQuickHistory } from '../components/server/ServerQuickHistory';
+import { ServerMigrationTip } from '../components/server/ServerMigrationTip';
 import { SiteHeartbeat } from '../services/SiteHeartbeat';
 import { FavoriteManager } from '../services/FavoriteManager';
 import { HistoryManager } from '../services/HistoryManager';
@@ -298,6 +299,8 @@ struct ServerConfigPage {
         this.showHistoryDialog = true;
       }
     })
+
+    ServerMigrationTip()
   }
 
   build() {
