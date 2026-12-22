@@ -38,7 +38,7 @@ export class TelemetryReporter {
   private static instance: TelemetryReporter;
   private pref: preferences.Preferences | null = null;
   private config: TelemetryPublicConfig = {
-    analyticsEnabled: true,
+    analyticsEnabled: false,
     sentry: {
       enabled: false,
       dsn: '',
@@ -61,7 +61,7 @@ export class TelemetryReporter {
   }
 
   public isAnalyticsEnabled(): boolean {
-    return this.config.analyticsEnabled !== false;
+    return this.config.analyticsEnabled === true;
   }
 
   public static parseSentryDsn(raw: string): ParsedSentryDsn | null {

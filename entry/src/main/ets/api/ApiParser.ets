@@ -440,8 +440,8 @@ export class ApiParser {
     };
     const telemetryCfg: TelemetryPublicConfig = {
       analyticsEnabled: telemetryRaw['analyticsEnabled'] === undefined
-        ? true
-        : ApiParser.bool(telemetryRaw, 'analyticsEnabled', true),
+        ? false
+        : ApiParser.bool(telemetryRaw, 'analyticsEnabled', false),
       sentry: sentryCfg
     };
     const config: BasicConfig = {
