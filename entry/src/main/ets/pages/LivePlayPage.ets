@@ -11,10 +11,12 @@ import { pickNextFallbackStreamIndex } from '../components/live/LiveStreamSwitch
 import { PlayerWindow } from '../modules/player/PlayerWindow';
 import { VideoPlayer } from '../modules/player/VideoPlayer';
 import { LiveFeedStore } from '../services/LiveFeedStore';
+import { LiveLogoLoader } from '../services/LiveLogoLoader';
+import { LiveEpgStore } from '../services/LiveEpgStore';
 import { LiveProbeRunner, LiveProbeSnapshot } from '../services/LiveProbeRunner';
 import { SourceProbeResult } from '../services/PlaySourceProbe';
 import { SourceGuard } from '../services/SourceGuard';
-import { LiveChannelItem, LiveChannelsPage, LiveGroupItem, LiveStreamItem } from '../types/LiveModels';
+import { LiveChannelItem, LiveChannelsPage, LiveEpgNow, LiveEpgProgram, LiveGroupItem, LiveStreamItem } from '../types/LiveModels';
 
 /** 电视直播二级播放页（进入即加载频道并起播；退出即销毁播放器与测速任务） */
 @Entry
@@ -49,7 +51,12 @@ struct LivePlayPage {
   @State private probingIndexes: number[] = [];
   @State private probeResults: SourceProbeResult[] = [];
   @State private bestIndex: number = -1;
+  @State private epgVersion: number = 0;
+  @State private epgPrograms: LiveEpgProgram[] = [];
+  @State private epgLoading: boolean = false;
 
+  private epgNowMap: Map<string, LiveEpgNow> = new Map<string, LiveEpgNow>();
+  private epgStore: LiveEpgStore = new LiveEpgStore();
   private feedStore: LiveFeedStore = new LiveFeedStore();
   private failedStreams: Set<number> = new Set<number>();
   private probeMap: Map<number, SourceProbeResult> = new Map<number, SourceProbeResult>();
@@ -60,9 +67,16 @@ struct LivePlayPage {
   private reconnectCb: () => void = () => {};
 
   aboutToAppear(): void {
+    this.epgStore.start((nextMap: Map<string, LiveEpgNow>) => {
+      this.epgNowMap = nextMap;
+      this.epgVersion += 1;
+    });
     this.reconnectCb = () => {
       this.activeChannel = null;
       this.lastTrackedKey = '';
+      this.epgStore.reset();
+      this.epgPrograms = [];
+      LiveLogoLoader.clear();
       this.probeRunner.resetForChannel();
       this.refreshList();
     };
@@ -75,6 +89,7 @@ struct LivePlayPage {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = -1;
     }
+    this.epgStore.dispose();
     this.feedStore.cancelPending();
     this.probeRunner.abort();
     SourceGuard.offReconnect(this.reconnectCb);
@@ -150,6 +165,27 @@ struct LivePlayPage {
   }
 
   private async loadPage(targetPage: number, append: boolean, group: string, keyword: string, force: boolean): Promise<boolean> {
+    if (!append && !force) {
+      const local = this.feedStore.matchLocally(group, LIVE_ALL_GROUP, keyword);
+      if (local) {
+        this.feedStore.cancelPending();
+        this.channels = local;
+        this.filteredTotal = local.length;
+        this.page = 1;
+        this.hasMore = false;
+        this.loading = false;
+        this.loadingMore = false;
+        this.errorText = '';
+        this.epgStore.loadNowForKeys(local.map((c: LiveChannelItem) => c.key), false);
+        return true;
+      }
+      const cached = this.feedStore.getCachedQuery(group, LIVE_ALL_GROUP, keyword);
+      if (cached) {
+        this.feedStore.cancelPending();
+        this.applyPayload(cached, 1, false);
+        return true;
+      }
+    }
     if (append) {
       this.loadingMore = true;
     } else {
@@ -173,6 +209,7 @@ struct LivePlayPage {
       this.loading = false;
       this.loadingMore = false;
       this.errorText = '';
+      this.epgStore.loadNowForKeys(res.localMatched.map((c: LiveChannelItem) => c.key), false);
       return true;
     }
     if (res.payload) {
@@ -198,9 +235,11 @@ struct LivePlayPage {
         if (!seen.has(data.channels[i].key)) merged.push(data.channels[i]);
       }
       this.channels = merged;
+      this.epgStore.loadNowForKeys(merged.map((c: LiveChannelItem) => c.key), false);
       return;
     }
     this.channels = data.channels;
+    this.epgStore.loadNowForKeys(data.channels.map((c: LiveChannelItem) => c.key), false);
     const current = this.activeChannel;
     if (current) {
       const matched = data.channels.find((c: LiveChannelItem) => c.key === current.key);
@@ -214,6 +253,40 @@ struct LivePlayPage {
     } else if (data.totalChannels === 0) {
       this.activeChannel = null;
     }
+  }
+
+  private locateActiveChannel(): void {
+    const ch = this.activeChannel;
+    if (!ch) return;
+    const targetGroup = (this.activeGroup === LIVE_ALL_GROUP || this.activeGroup === ch.groupName)
+      ? this.activeGroup
+      : (ch.groupName ? ch.groupName : LIVE_ALL_GROUP);
+    const kw = this.debouncedKeyword.trim().toLowerCase();
+    const matchesKw = kw === '' ||
+      ch.name.toLowerCase().includes(kw) ||
+      ch.groupName.toLowerCase().includes(kw);
+    const targetKw = matchesKw ? this.debouncedKeyword : '';
+    const needReload = targetGroup !== this.activeGroup || targetKw !== this.debouncedKeyword;
+
+    if (!needReload) {
+      this.ensurePlayingChannelLoaded(targetGroup, targetKw);
+      return;
+    }
+
+    if (targetKw === '' && (this.keyword !== '' || this.debouncedKeyword !== '')) {
+      if (this.debounceTimer !== -1) {
+        clearTimeout(this.debounceTimer);
+        this.debounceTimer = -1;
+      }
+      this.keyword = '';
+      this.debouncedKeyword = '';
+    }
+    this.activeGroup = targetGroup;
+    this.loadPage(1, false, targetGroup, targetKw, false).then((ok: boolean) => {
+      if (ok) {
+        this.ensurePlayingChannelLoaded(targetGroup, targetKw);
+      }
+    });
   }
 
   private async ensurePlayingChannelLoaded(group: string, keyword: string): Promise<void> {
@@ -242,6 +315,14 @@ struct LivePlayPage {
     this.activeChannel = ch;
     this.streamIndex = 0;
     this.reloadToken += 1;
+    this.epgLoading = true;
+    this.epgPrograms = [];
+    this.epgStore.loadPrograms(ch.key, (list: LiveEpgProgram[], currentKey: string) => {
+      if (this.activeChannel && this.activeChannel.key === currentKey) {
+        this.epgPrograms = list;
+        this.epgLoading = false;
+      }
+    });
     if (this.preferEnabled && ch.streams.length > 1) {
       this.startProbe(ch.streams, false);
     }
@@ -258,11 +339,20 @@ struct LivePlayPage {
     const idx = this.activeListIndex();
     return this.channels.length > 0 && (idx < 0 || idx < this.channels.length - 1);
   }
-  private prevChannel(): void { if (this.canPrev()) this.selectChannel(this.channels[this.activeListIndex() - 1]); }
+  private prevChannel(): void {
+    if (!this.canPrev()) return;
+    this.selectChannel(this.channels[this.activeListIndex() - 1]);
+    this.channelFocusToken += 1;
+  }
   private nextChannel(): void {
     const idx = this.activeListIndex();
-    if (idx < 0 && this.channels.length > 0) this.selectChannel(this.channels[0]);
-    else if (idx < this.channels.length - 1) this.selectChannel(this.channels[idx + 1]);
+    if (idx < 0 && this.channels.length > 0) {
+      this.selectChannel(this.channels[0]);
+      this.channelFocusToken += 1;
+    } else if (idx < this.channels.length - 1) {
+      this.selectChannel(this.channels[idx + 1]);
+      this.channelFocusToken += 1;
+    }
   }
   private reconnectCurrent(): void {
     this.failedStreams.delete(this.streamIndex);
@@ -322,7 +412,7 @@ struct LivePlayPage {
       .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
     }
     .width('100%').height('100%')
-    .padding({ top: this.topInset, left: this.leftInset, right: this.rightInset })
+    .padding({ top: this.topInset, left: this.leftInset, right: this.rightInset, bottom: this.bottomInset })
     .backgroundColor(AppTheme.BG)
   }
 
@@ -363,10 +453,20 @@ struct LivePlayPage {
       .height('100%')
   }
 
+  private activeEpgNow(): LiveEpgNow | undefined {
+    const _v = this.epgVersion;
+    if (!this.activeChannel || _v < 0) return undefined;
+    return this.epgNowMap.get(this.activeChannel.key);
+  }
+
   @Builder
   controlPanelView() {
     LiveControlPanel({
       channel: this.activeChannel,
+      epgCurrentTitle: this.activeEpgNow()?.current?.title || '',
+      epgProgress: this.activeEpgNow()?.progress || 0,
+      programs: this.epgPrograms,
+      epgLoading: this.epgLoading,
       streamIndex: this.streamIndex,
       preferEnabled: this.preferEnabled,
       isProbing: this.isProbing,
@@ -376,6 +476,9 @@ struct LivePlayPage {
       canPrev: this.canPrev(),
       canNext: this.canNext(),
       isCasting: this.isCasting,
+      compact: this.isLandscape(),
+      leftInset: this.isLandscape() ? this.leftInset : 0,
+      bottomInset: this.isLandscape() ? this.bottomInset : 0,
       onPrev: () => this.prevChannel(),
       onNext: () => this.nextChannel(),
       onReconnect: () => this.reconnectCurrent(),
@@ -410,6 +513,8 @@ struct LivePlayPage {
       activeGroup: this.activeGroup,
       channels: this.channels,
       activeChannelKey: this.activeChannel?.key || '',
+      epgVersion: this.epgVersion,
+      epgNowMap: this.epgNowMap,
       keyword: this.keyword,
       totalChannels: this.totalChannels,
       filteredTotal: this.filteredTotal,
@@ -439,6 +544,9 @@ struct LivePlayPage {
         }, 220);
       },
       onSelectChannel: (ch: LiveChannelItem) => this.selectChannel(ch),
+      onLocateActive: () => {
+        this.locateActiveChannel();
+      },
       onLoadMore: () => {
         this.loadPage(this.page + 1, true, this.activeGroup, this.debouncedKeyword, false);
       }
@@ -453,7 +561,7 @@ struct LivePlayPage {
           .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       }
       .width('100%').height('100%')
-      .padding({ top: this.topInset, left: this.leftInset, right: this.rightInset })
+      .padding({ top: this.topInset, left: this.leftInset, right: this.rightInset, bottom: this.bottomInset })
       .backgroundColor(AppTheme.BG)
       .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
     } else if (this.errorText && this.totalChannels === 0) {
@@ -468,6 +576,12 @@ struct LivePlayPage {
             .layoutWeight(!this.isFullscreen && this.isLandscape() ? 1 : 0)
             .height(this.isFullscreen ? '100%' : undefined)
             .aspectRatio(this.isFullscreen || this.isLandscape() ? undefined : 16 / 9)
+            .padding(this.isFullscreen
+              ? { top: 0, left: 0 }
+              : {
+                  top: this.topInset,
+                  left: this.isLandscape() ? this.leftInset : 0
+                })
             .backgroundColor('#000000')
 
           if (!this.isFullscreen) {
@@ -478,10 +592,7 @@ struct LivePlayPage {
           }
         }
         .layoutWeight(1).height('100%')
-        .backgroundColor(this.isFullscreen ? '#000000' : AppTheme.BG)
-        .padding(this.isFullscreen
-          ? { top: 0, left: 0 }
-          : { top: this.topInset, left: this.isLandscape() ? this.leftInset : 0 })
+        .backgroundColor(this.isFullscreen ? '#000000' : (this.isLandscape() ? AppTheme.BG_ELEVATED : AppTheme.BG))
 
         if (!this.isFullscreen && this.isLandscape()) {
           Column() { this.channelPanelView() }

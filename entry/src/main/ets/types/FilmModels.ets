@@ -26,6 +26,7 @@ export interface BasicConfig {
   state: boolean;
   hint: string;
   privateAccess?: boolean;
+  liveEnabled?: boolean;
   tipEnabled: boolean;
   tipTitle: string;
   tipMessage: string;

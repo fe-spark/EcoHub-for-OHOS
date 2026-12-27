@@ -29,6 +29,10 @@ export class FilmApi {
   private static configPromise: Promise<BasicConfig> | null = null;
   private static configListeners: Array<(config: BasicConfig) => void> = [];
 
+  public static getCachedSiteConfig(): BasicConfig | null {
+    return FilmApi.siteConfig;
+  }
+
   public static onConfigChange(listener: (config: BasicConfig) => void): void {
     if (FilmApi.configListeners.indexOf(listener) < 0) {
       FilmApi.configListeners.push(listener);
@@ -99,6 +103,7 @@ export class FilmApi {
       state: false,
       hint: resolvedHint,
       privateAccess: prev ? prev.privateAccess : false,
+      liveEnabled: prev ? prev.liveEnabled !== false : true,
       tipEnabled: prev ? prev.tipEnabled : false,
       tipTitle: prev ? prev.tipTitle : '赞赏支持',
       tipMessage: prev ? prev.tipMessage : '',

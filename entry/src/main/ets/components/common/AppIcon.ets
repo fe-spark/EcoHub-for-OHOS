@@ -14,7 +14,6 @@ export struct AppIcon {
     }
     .width(this.iconSize)
     .height(this.iconSize)
-    .clip(true)
     .hitTestBehavior(HitTestMode.None)
   }
 }

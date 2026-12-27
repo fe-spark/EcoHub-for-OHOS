@@ -1,5 +1,5 @@
 import { FilmApi } from '../api/FilmApi';
-import { BannerItem, HomeSection, MovieBasicInfo } from '../types/FilmModels';
+import { BannerItem, BasicConfig, HomeSection, MovieBasicInfo } from '../types/FilmModels';
 import { AppTheme } from '../common/constants/AppTheme';
 import { FormatUtil } from '../common/utils/FormatUtil';
 import { NavUtil } from '../common/utils/NavUtil';
@@ -46,7 +46,9 @@ export struct RecommendTab {
   private touchStartX: number = 0;
   private hasLoaded: boolean = false;
   @State private fetchLock: boolean = false;
+  @State private liveEnabled: boolean = FilmApi.getCachedSiteConfig()?.liveEnabled !== false;
   private reconnectCb: () => void = () => {};
+  private configCb: (cfg: BasicConfig) => void = () => {};
 
   aboutToAppear() {
     FavoriteManager.preload();
@@ -54,7 +56,15 @@ export struct RecommendTab {
       FavoriteManager.preload();
       this.loadHome(false);
     };
+    this.configCb = (cfg: BasicConfig) => {
+      const next = cfg.liveEnabled !== false;
+      if (this.liveEnabled !== next) {
+        this.liveEnabled = next;
+      }
+    };
     SourceGuard.onReconnect(this.reconnectCb);
+    FilmApi.onConfigChange(this.configCb);
+    this.liveEnabled = FilmApi.getCachedSiteConfig()?.liveEnabled !== false;
     if (this.hasLoaded) return;
     this.hasLoaded = true;
     this.loadHome(false);
@@ -62,6 +72,7 @@ export struct RecommendTab {
 
   aboutToDisappear(): void {
     SourceGuard.offReconnect(this.reconnectCb);
+    FilmApi.offConfigChange(this.configCb);
   }
 
   private async loadHome(fromPull: boolean, showHint: boolean = false): Promise<void> {
@@ -453,7 +464,7 @@ export struct RecommendTab {
       this.headerRow()
 
       // 4. 右下角悬浮直播胶囊按钮
-      if (this.showHomeLiveFab && !this.loading && !this.errorText && (this.banners.length > 0 || this.visibleSections().length > 0)) {
+      if (this.liveEnabled && this.showHomeLiveFab && !this.loading && !this.errorText && (this.banners.length > 0 || this.visibleSections().length > 0)) {
         Stack({ alignContent: Alignment.BottomEnd }) {
           Column() {
             HomeLiveFab({
