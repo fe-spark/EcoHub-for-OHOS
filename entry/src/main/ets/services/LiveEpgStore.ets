@@ -49,22 +49,22 @@ export class LiveEpgStore {
   }
 
   async loadNowForKeys(keys: string[], force: boolean = false): Promise<void> {
-    const unique: string[] = [];
+    const uniqueKeys: string[] = [];
     const seen = new Set<string>();
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i].trim();
       if (k && !seen.has(k)) {
         seen.add(k);
-        unique.push(k);
+        uniqueKeys.push(k);
       }
     }
-    for (let i = 0; i < unique.length; i++) {
-      this.channelKeys.add(unique[i]);
+    for (let i = 0; i < uniqueKeys.length; i++) {
+      this.channelKeys.add(uniqueKeys[i]);
     }
-    if (unique.length === 0) return;
+    if (uniqueKeys.length === 0) return;
     const target = force
-      ? unique
-      : unique.filter((k: string) => !this.requestedKeys.has(k));
+      ? uniqueKeys
+      : uniqueKeys.filter((k: string) => !this.requestedKeys.has(k));
     if (target.length === 0) return;
     for (let i = 0; i < target.length; i++) {
       this.requestedKeys.add(target[i]);
