@@ -1,8 +1,8 @@
-
 import { AppTheme } from '../../common/constants/AppTheme';
+import { AppIcon } from '../../components/common/AppIcon';
+import { AppToast } from '../../common/utils/AppToast';
 import { DlnaClient } from './DlnaClient';
 import { DlnaDevice, DlnaScanState, soapErrorMessage } from '../../types/DlnaTypes';
-import { AppToast } from '../../common/utils/AppToast';
 
 let launchStartSec: number = 0;
 
@@ -15,9 +15,8 @@ export function peekCastStartSec(): number {
   return launchStartSec;
 }
 
-@CustomDialog
+@Component
 struct PlayerCastPicker {
-  controller?: CustomDialogController;
   mediaUrl: string = '';
   mediaTitle: string = '';
   startPosition: number = 0;
@@ -26,18 +25,13 @@ struct PlayerCastPicker {
   seedDevice: DlnaDevice | null = null;
   getStartPosition: () => number = () => 0;
   onCasted: (device: DlnaDevice) => void = (_d: DlnaDevice) => {};
+  onClose: () => void = () => {};
   private dismissed: boolean = false;
 
   @State private devices: DlnaDevice[] = [];
   @State private scanState: number = DlnaScanState.IDLE;
   @State private errorText: string = '';
   @State private casting: boolean = false;
-
-  @StorageLink('SAFE_INSET_TOP') private topInset: number = 0;
-  @StorageLink('SAFE_INSET_LEFT') private leftInset: number = 0;
-  @StorageLink('SAFE_INSET_RIGHT') private rightInset: number = 0;
-  @StorageLink('SAFE_INSET_BOTTOM') private bottomInset: number = 16;
-  @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640;
 
   private client: DlnaClient = new DlnaClient();
 
@@ -49,10 +43,6 @@ struct PlayerCastPicker {
   aboutToDisappear(): void {
     this.dismissed = true;
     this.client.cancelDiscover();
-  }
-
-  private isLandscape(): boolean {
-    return this.windowHeight > 0 && this.windowHeight < 500;
   }
 
   private statusText(): string {
@@ -74,8 +64,7 @@ struct PlayerCastPicker {
   private toast(msg: string): void {
     try {
       AppToast.show(msg);
-    } catch (_e) {
-    }
+    } catch (_e) {}
   }
 
   private startScan(): void {
@@ -146,9 +135,7 @@ struct PlayerCastPicker {
         return;
       }
       this.onCasted(device);
-      if (this.controller) {
-        this.controller.close();
-      }
+      this.onClose();
     } catch (err) {
       const msg: string = soapErrorMessage(err);
       this.errorText = msg;
@@ -159,77 +146,79 @@ struct PlayerCastPicker {
   }
 
   build() {
-    Column() {
-      if (!this.isLandscape()) {
-        Row()
-          .width(36)
-          .height(4)
-          .borderRadius(2)
-          .backgroundColor('rgba(255, 255, 255, 0.22)')
-          .margin({ top: 8, bottom: 14 })
-      }
-      Row() {
+    Column({ space: 12 }) {
+      Row({ space: 10 }) {
         Text('投屏到电视')
-          .fontSize(16)
+          .layoutWeight(1)
+          .fontSize(AppTheme.FONT_LG)
           .fontWeight(FontWeight.Bold)
-          .fontColor('#FFFFFF')
-        Blank()
+          .fontColor(AppTheme.TEXT_PRIMARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text('刷新')
-          .fontSize(13)
+          .fontSize(AppTheme.FONT_SM)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.scanState === DlnaScanState.SCANNING ? AppTheme.TEXT_MUTED : AppTheme.ACCENT)
-          .padding({ left: 8, right: 4, top: 6, bottom: 6 })
+          .padding({ left: 6, right: 2, top: 4, bottom: 4 })
           .onClick(() => {
             if (this.scanState !== DlnaScanState.SCANNING && !this.casting) {
               this.startScan();
             }
           })
+        Stack({ alignContent: Alignment.Center }) {
+          AppIcon({
+            src: $r('sys.symbol.xmark'),
+            iconSize: 13,
+            color: AppTheme.TEXT_SECONDARY
+          })
+        }
+        .width(28)
+        .height(28)
+        .borderRadius(14)
+        .backgroundColor(AppTheme.BG_CHIP)
+        .onClick(() => this.onClose())
       }
       .width('100%')
+      .height(32)
+      .alignItems(VerticalAlign.Center)
 
       Text(this.statusText())
-        .fontSize(12)
-        .fontColor('rgba(255,255,255,0.55)')
-        .margin({ top: 6, bottom: 12 })
+        .fontSize(AppTheme.FONT_SM)
+        .fontColor(AppTheme.TEXT_MUTED)
         .width('100%')
 
       if (this.scanState === DlnaScanState.SCANNING && this.devices.length === 0) {
-        Row() {
-          LoadingProgress()
-            .width(28)
-            .height(28)
-            .color(AppTheme.ACCENT)
-          Text('扫描中…')
-            .fontSize(13)
-            .fontColor(AppTheme.TEXT_SECONDARY)
-            .margin({ left: 10 })
+        Row({ space: 10 }) {
+          LoadingProgress().width(24).height(24).color(AppTheme.ACCENT)
+          Text('扫描中…').fontSize(AppTheme.FONT_BASE).fontColor(AppTheme.TEXT_SECONDARY)
         }
         .width('100%')
-        .height(72)
+        .layoutWeight(1)
         .justifyContent(FlexAlign.Center)
       } else if (this.devices.length === 0) {
-        Text(this.scanState === DlnaScanState.ERROR ? '点击右上角刷新重试' : '暂无设备')
-          .fontSize(13)
-          .fontColor(AppTheme.TEXT_MUTED)
-          .width('100%')
-          .height(72)
-          .textAlign(TextAlign.Center)
+        Column() {
+          Text(this.scanState === DlnaScanState.ERROR ? '点击右上角刷新重试' : '暂无设备')
+            .fontSize(AppTheme.FONT_BASE)
+            .fontColor(AppTheme.TEXT_MUTED)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
       } else {
         List({ space: 8 }) {
           ForEach(this.devices, (device: DlnaDevice) => {
             ListItem() {
-              Row() {
-                Column() {
+              Row({ space: 10 }) {
+                Column({ space: 2 }) {
                   Text(device.friendlyName)
-                    .fontSize(14)
+                    .fontSize(AppTheme.FONT_MD)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor('#FFFFFF')
+                    .fontColor(AppTheme.TEXT_PRIMARY)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text(device.manufacturer ? `${device.manufacturer} · ${device.host}` : device.host)
-                    .fontSize(11)
+                    .fontSize(AppTheme.FONT_XS)
                     .fontColor(AppTheme.TEXT_MUTED)
-                    .margin({ top: 2 })
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
@@ -237,14 +226,14 @@ struct PlayerCastPicker {
                 .layoutWeight(1)
                 if (this.connectedUsn === device.usn) {
                   Text('已连接')
-                    .fontSize(12)
+                    .fontSize(AppTheme.FONT_SM)
                     .fontColor(AppTheme.ACCENT)
                 } else {
                   Text('投屏')
-                    .fontSize(12)
+                    .fontSize(AppTheme.FONT_SM)
                     .fontWeight(FontWeight.Bold)
                     .fontColor('#FFFFFF')
-                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
                     .backgroundColor(AppTheme.ACCENT)
                     .borderRadius(8)
                     .opacity(this.casting ? 0.5 : 1)
@@ -252,8 +241,8 @@ struct PlayerCastPicker {
               }
               .width('100%')
               .padding(12)
-              .backgroundColor(this.connectedUsn === device.usn ? AppTheme.ACCENT_SOFT : 'rgba(255,255,255,0.06)')
-              .borderRadius(12)
+              .backgroundColor(this.connectedUsn === device.usn ? AppTheme.ACCENT_SOFT : AppTheme.BG_CARD)
+              .borderRadius(10)
               .onClick(() => {
                 this.castTo(device);
               })
@@ -261,25 +250,18 @@ struct PlayerCastPicker {
           }, (device: DlnaDevice) => device.usn)
         }
         .width('100%')
-        .constraintSize({ maxHeight: this.isLandscape() ? '100%' : 280 })
+        .layoutWeight(1)
         .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.None)
       }
     }
-    .width(this.isLandscape() ? 320 : '100%')
-    .height(this.isLandscape() ? '100%' : undefined)
-    .padding({
-      left: 20 + this.leftInset,
-      right: 20 + this.rightInset,
-      top: this.isLandscape() ? Math.max(16, this.topInset + 12) : 4,
-      bottom: Math.max(24, this.bottomInset + 12)
-    })
-    .backgroundColor(this.isLandscape() ? 'rgba(20, 22, 28, 0.96)' : '#1A1C23')
-    .borderRadius(this.isLandscape() ? { topLeft: 16, bottomLeft: 16 } : { topLeft: 24, topRight: 24 })
-    .border(this.isLandscape() ? { width: { left: 0.5 }, color: 'rgba(255, 255, 255, 0.10)' } : { width: { top: 0.5 }, color: 'rgba(255, 255, 255, 0.10)' })
+    .width('100%')
+    .height('100%')
+    .padding({ left: AppTheme.SPACE_LG, right: AppTheme.SPACE_LG, top: 14, bottom: 24 })
+    .backgroundColor(AppTheme.BG_ELEVATED)
   }
 }
 
+/** 投屏设备选择弹窗（统一使用原生 bindSheet，与节目单弹窗一致） */
 @Component
 export struct PlayerCastSheet {
   @Prop @Watch('onOpenChange') openSeq: number = 0;
@@ -293,61 +275,59 @@ export struct PlayerCastSheet {
   onCasted: (device: DlnaDevice) => void = (_device: DlnaDevice) => {};
   onClosed: () => void = () => {};
 
-  private dialog: CustomDialogController | null = null;
+  @State private showSheet: boolean = false;
+  private closedNotified: boolean = true;
+  private pendingReopen: boolean = false;
 
   aboutToDisappear(): void {
-    this.close();
+    this.pendingReopen = false;
+    this.showSheet = false;
+    if (!this.closedNotified) {
+      this.closedNotified = true;
+      this.onClosed();
+    }
   }
 
   onOpenChange(): void {
-    this.close();
     if (this.openSeq <= 0) {
+      this.pendingReopen = false;
+      this.closeSheet();
       return;
     }
-    this.open();
-  }
-
-  private isLandscape(): boolean {
-    const w = AppStorage.get<number>('WINDOW_WIDTH') || 0;
-    const h = AppStorage.get<number>('WINDOW_HEIGHT') || 0;
-    return w > h && h > 0;
-  }
-
-  private open(): void {
-    const isLand = this.isLandscape();
-    this.dialog = new CustomDialogController({
-      builder: PlayerCastPicker({
-        mediaUrl: this.mediaUrl,
-        mediaTitle: this.mediaTitle,
-        startPosition: this.startPosition,
-        startDuration: this.startDuration,
-        getStartPosition: () => this.getStartPosition ? this.getStartPosition() : this.startPosition,
-        connectedUsn: this.connectedUsn,
-        seedDevice: this.seedDevice,
-        onCasted: (device: DlnaDevice) => {
-          this.onCasted(device);
-          this.close();
-          this.onClosed();
-        }
-      }),
-      autoCancel: true,
-      alignment: isLand ? DialogAlignment.BottomEnd : DialogAlignment.Bottom,
-      customStyle: true,
-      backgroundColor: Color.Transparent,
-      maskColor: isLand ? 'rgba(0, 0, 0, 0.36)' : 'rgba(0, 0, 0, 0.50)',
-      cancel: () => {
-        this.dialog = null;
-        this.onClosed();
-      }
-    });
-    this.dialog.open();
-  }
-
-  private close(): void {
-    if (this.dialog) {
-      this.dialog.close();
-      this.dialog = null;
+    if (this.showSheet) {
+      return;
     }
+    // 旧弹层退场动画尚未结束时排队重开，避免旧 onDisappear 误关新弹层
+    if (!this.closedNotified) {
+      this.pendingReopen = true;
+      return;
+    }
+    this.closedNotified = false;
+    this.showSheet = true;
+  }
+
+  private closeSheet(): void {
+    this.pendingReopen = false;
+    this.showSheet = false;
+  }
+
+  @Builder
+  castSheetContent() {
+    PlayerCastPicker({
+      mediaUrl: this.mediaUrl,
+      mediaTitle: this.mediaTitle,
+      startPosition: this.startPosition,
+      startDuration: this.startDuration,
+      connectedUsn: this.connectedUsn,
+      seedDevice: this.seedDevice,
+      getStartPosition: () => this.getStartPosition ? this.getStartPosition() : this.startPosition,
+      onCasted: (device: DlnaDevice) => {
+        this.onCasted(device);
+      },
+      onClose: () => {
+        this.closeSheet();
+      }
+    })
   }
 
   build() {
@@ -355,5 +335,25 @@ export struct PlayerCastSheet {
       .width(0)
       .height(0)
       .hitTestBehavior(HitTestMode.None)
+      .bindSheet($$this.showSheet, this.castSheetContent(), {
+        height: '58%',
+        dragBar: true,
+        showClose: false,
+        preferType: SheetType.BOTTOM,
+        backgroundColor: AppTheme.BG_ELEVATED,
+        onDisappear: () => {
+          this.showSheet = false;
+          if (this.pendingReopen) {
+            this.pendingReopen = false;
+            this.closedNotified = false;
+            this.showSheet = true;
+            return;
+          }
+          if (!this.closedNotified) {
+            this.closedNotified = true;
+            this.onClosed();
+          }
+        }
+      })
   }
 }

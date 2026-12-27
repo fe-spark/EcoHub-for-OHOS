@@ -1,6 +1,4 @@
 export interface LiveStreamItem {
-  sourceId: number;
-  sourceName: string;
   url: string;
   isM3u8: boolean;
 }
@@ -11,6 +9,7 @@ export interface LiveChannelItem {
   name: string;
   logo: string;
   tvgId: string;
+  tvgName: string;
   streams: LiveStreamItem[];
 }
 
@@ -45,7 +44,7 @@ export function parseLiveChannelsPage(data: Object | undefined | null): LiveChan
     total: 0,
     totalChannels: 0,
     page: 1,
-    pageSize: 200,
+    pageSize: 2000,
     hasMore: false
   };
   if (!data || typeof data !== 'object') {
@@ -82,12 +81,7 @@ export function parseLiveChannelsPage(data: Object | undefined | null): LiveChan
           const isM3u8 = typeof st['isM3u8'] === 'boolean'
             ? (st['isM3u8'] as boolean)
             : url.toLowerCase().includes('.m3u8');
-          streams.push({
-            sourceId: asNum(st['sourceId'], 0),
-            sourceName: asStr(st['sourceName']),
-            url,
-            isM3u8
-          });
+          streams.push({ url, isM3u8 });
         }
       }
       const key = asStr(ch['key']);
@@ -99,6 +93,7 @@ export function parseLiveChannelsPage(data: Object | undefined | null): LiveChan
           name,
           logo: asStr(ch['logo']),
           tvgId: asStr(ch['tvgId']),
+          tvgName: asStr(ch['tvgName']),
           streams
         });
       }
@@ -111,7 +106,75 @@ export function parseLiveChannelsPage(data: Object | undefined | null): LiveChan
     total: asNum(rec['total'], channels.length),
     totalChannels: asNum(rec['totalChannels'], channels.length),
     page: Math.max(1, asNum(rec['page'], 1)),
-    pageSize: Math.max(1, asNum(rec['pageSize'], 200)),
+    pageSize: Math.max(1, asNum(rec['pageSize'], 2000)),
     hasMore: rec['hasMore'] === true
   };
+}
+
+export interface LiveEpgProgram {
+  start: number;
+  end: number;
+  title: string;
+  desc: string;
+}
+
+export interface LiveEpgNow {
+  current?: LiveEpgProgram;
+  next?: LiveEpgProgram;
+  progress: number;
+}
+
+export function parseLiveEpgProgram(raw: Object | undefined | null): LiveEpgProgram | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rec = raw as Record<string, Object>;
+  const title = asStr(rec['title']);
+  if (!title) return undefined;
+  return {
+    start: asNum(rec['start'], 0),
+    end: asNum(rec['end'], 0),
+    title,
+    desc: asStr(rec['desc'])
+  };
+}
+
+export function parseLiveEpgNowMap(data: Object | undefined | null): Map<string, LiveEpgNow> {
+  const out = new Map<string, LiveEpgNow>();
+  if (!data || typeof data !== 'object') return out;
+  const rec = data as Record<string, Object>;
+  const keys = Object.keys(rec);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const item = rec[k];
+    if (!item || typeof item !== 'object') continue;
+    const itemRec = item as Record<string, Object>;
+    const rawProg = asNum(itemRec['progress'], 0);
+    const prog = Math.max(0, Math.min(1, rawProg));
+    out.set(k, {
+      current: parseLiveEpgProgram(itemRec['current']),
+      next: parseLiveEpgProgram(itemRec['next']),
+      progress: prog
+    });
+  }
+  return out;
+}
+
+export function parseLiveEpgPrograms(data: Object | undefined | null): LiveEpgProgram[] {
+  if (!data || typeof data !== 'object') return [];
+  const rec = data as Record<string, Object>;
+  if (!Array.isArray(rec['programs'])) return [];
+  const rawList = rec['programs'] as Object[];
+  const out: LiveEpgProgram[] = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const p = parseLiveEpgProgram(rawList[i]);
+    if (p) out.push(p);
+  }
+  return out;
+}
+
+export function formatEpgTime(epochSec: number): string {
+  if (epochSec <= 0) return '--:--';
+  const d = new Date(epochSec * 1000);
+  const hh = d.getHours().toString().padStart(2, '0');
+  const mm = d.getMinutes().toString().padStart(2, '0');
+  return `${hh}:${mm}`;
 }

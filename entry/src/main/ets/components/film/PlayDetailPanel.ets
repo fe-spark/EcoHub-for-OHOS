@@ -27,6 +27,7 @@ export struct PlayDetailPanel {
   @Prop @Watch('onViewSourceChange') viewingSourceId: string = '';
   @Prop @Watch('onPlayIndexChange') episodeIndex: number = 0;
   @Prop isSplit: boolean = false;
+  @Prop bottomInset: number = 0;
   @Prop canDanmaku: boolean = false;
   @Prop danmakuEnabled: boolean = true;
   @Prop danmakuStatusTone: string = DanmakuStatusTone.NONE;
@@ -419,8 +420,9 @@ export struct PlayDetailPanel {
     }
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
+    .contentEndOffset(Math.max(12, this.bottomInset))
     .width('100%')
     .height('100%')
-    .backgroundColor(AppTheme.BG)
+    .backgroundColor(Color.Transparent)
   }
 }

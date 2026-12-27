@@ -270,9 +270,9 @@ export struct MarkdownView {
           }
         })
     } else if (span.linkUrl && isSafeLinkUrl(span.linkUrl)) {
-      Span(span.text)
+      Span(span.text.replace('://', '://\u2060'))
         .fontColor(AppTheme.ACCENT)
-        .decoration({ type: TextDecorationType.Underline, color: AppTheme.ACCENT })
+        .decoration({ type: TextDecorationType.Underline, color: 'rgba(250, 140, 22, 0.45)' })
         .fontSize(this.fontSize)
         .onClick(() => {
           this.handleOpenLink(span.linkUrl || '');

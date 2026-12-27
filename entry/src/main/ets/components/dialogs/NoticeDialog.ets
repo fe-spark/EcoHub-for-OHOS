@@ -80,59 +80,52 @@ export struct NoticeDialog {
 
       Column() {
         Column() {
-          Row() {
+          Row({ space: 10 }) {
             Stack({ alignContent: Alignment.Center }) {
               Column()
-                .width(32)
-                .height(32)
-                .borderRadius(16)
+                .width(28)
+                .height(28)
+                .borderRadius(14)
                 .backgroundColor(AppTheme.ACCENT_SOFT)
               AppIcon({
                 src: $r('sys.symbol.bell_fill'),
-                iconSize: 16,
+                iconSize: 14,
                 color: AppTheme.ACCENT
               })
             }
-            .margin({ right: AppTheme.SPACE_SM })
 
             Text(this.title || '站点公告')
-              .fontSize(17)
+              .fontSize(16)
               .fontWeight(FontWeight.Bold)
               .fontColor(AppTheme.TEXT_PRIMARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
 
-            Row() {
+            Stack({ alignContent: Alignment.Center }) {
               AppIcon({
                 src: $r('sys.symbol.xmark'),
-                iconSize: 14,
-                color: AppTheme.TEXT_MUTED
+                iconSize: 13,
+                color: AppTheme.TEXT_SECONDARY
               })
             }
             .width(28)
             .height(28)
-            .justifyContent(FlexAlign.Center)
             .borderRadius(14)
+            .backgroundColor('rgba(255, 255, 255, 0.06)')
             .onClick(() => {
               this.handleConfirm();
             })
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
-          .margin({ bottom: this.isLandscape() ? 8 : AppTheme.SPACE_MD })
-
-          Column()
-            .width('100%')
-            .height(1)
-            .backgroundColor('rgba(255, 255, 255, 0.08)')
-            .margin({ bottom: this.isLandscape() ? 6 : AppTheme.SPACE_SM })
+          .margin({ bottom: this.isLandscape() ? 10 : 14 })
 
           Scroll() {
             Column() {
               MarkdownView({
                 content: this.content,
-                fontSize: 14,
+                fontSize: 13.5,
                 fontColor: AppTheme.TEXT_SECONDARY
               })
             }
@@ -150,35 +143,30 @@ export struct NoticeDialog {
           .edgeEffect(EdgeEffect.None)
           .constraintSize({ maxHeight: this.contentMaxHeight() })
           .height(this.contentActualHeight > 0
-            ? Math.min(this.contentActualHeight + 8, this.contentMaxHeight())
+            ? Math.min(this.contentActualHeight + 4, this.contentMaxHeight())
             : undefined)
           .width('100%')
-          .padding({ left: 2, right: 2, top: 4, bottom: 4 })
-
-          Column()
-            .width('100%')
-            .height(1)
-            .backgroundColor('rgba(255, 255, 255, 0.08)')
-            .margin({ top: this.isLandscape() ? 6 : AppTheme.SPACE_SM, bottom: this.isLandscape() ? 8 : AppTheme.SPACE_MD })
+          .padding({ left: 2, right: 2 })
+          .margin({ bottom: this.isLandscape() ? 12 : 18 })
 
           Button('我知道了')
             .width('100%')
-            .height(this.isLandscape() ? 36 : 42)
-            .fontSize(15)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AppTheme.TEXT_PRIMARY)
+            .height(this.isLandscape() ? 36 : 40)
+            .fontSize(14.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#FFFFFF')
             .backgroundColor(AppTheme.ACCENT)
-            .borderRadius(AppTheme.RADIUS_PILL)
+            .borderRadius(12)
             .onClick(() => {
               this.handleConfirm();
             })
         }
         .width('86%')
-        .constraintSize({ maxWidth: 380, maxHeight: '100%' })
-        .padding(this.isLandscape() ? 14 : AppTheme.SPACE_LG)
-        .backgroundColor(AppTheme.BG_ELEVATED)
-        .borderRadius(AppTheme.RADIUS_LG)
-        .border({ width: 1, color: 'rgba(255, 255, 255, 0.08)' })
+        .constraintSize({ maxWidth: 360, maxHeight: '100%' })
+        .padding(this.isLandscape() ? 16 : 20)
+        .backgroundColor('#1A1C23')
+        .borderRadius(20)
+        .border({ width: 0.5, color: 'rgba(255, 255, 255, 0.10)' })
         .shadow({ radius: 24, color: 'rgba(0, 0, 0, 0.5)', offsetY: 8 })
         .scale({ x: this.cardScale, y: this.cardScale })
         .opacity(this.cardOpacity)

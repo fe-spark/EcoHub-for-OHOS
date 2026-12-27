@@ -459,13 +459,13 @@ struct PlayPage {
   }
 
   private hudLeftInset(): number {
-    return (this.isLandscape() || this.playerFull) ? Math.max(this.leftInset, AppTheme.SAFE_EDGE) : 0;
+    return this.playerFull ? Math.max(this.leftInset, AppTheme.SAFE_EDGE) : 0;
   }
   private hudRightInset(): number {
-    return (this.isLandscape() || this.playerFull) ? Math.max(this.rightInset, AppTheme.SAFE_EDGE) : 0;
+    return this.playerFull ? Math.max(this.rightInset, AppTheme.SAFE_EDGE) : 0;
   }
   private hudTopInset(): number {
-    return (this.isLandscape() || this.playerFull) ? Math.max(this.topInset, AppTheme.SAFE_EDGE) : 0;
+    return this.playerFull ? Math.max(this.topInset, AppTheme.SAFE_EDGE) : 0;
   }
   private hudBottomInset(): number {
     return (this.isLandscape() || this.playerFull) ? this.bottomInset : 0;
@@ -605,6 +605,7 @@ struct PlayPage {
       viewingSourceId: this.viewingSourceId,
       episodeIndex: this.episodeIndex,
       isSplit: this.isLandscape() && !this.playerFull,
+      bottomInset: this.bottomInset,
       canDanmaku: this.canDanmakuNow(),
       danmakuEnabled: this.danmakuEnabled,
       danmakuStatusTone: this.danmakuStatusTone,
@@ -641,7 +642,7 @@ struct PlayPage {
         columns: this.isLandscape() ? 3 : Breakpoint.gridCols(this.widthBp),
         onClickFilm: (film: MovieBasicInfo) => this.openRelated(film)
       })
-        .padding({ left: 12, right: 12, top: 4, bottom: 12 })
+        .padding({ left: 12, right: 12, top: 4, bottom: Math.max(12, this.bottomInset) })
     }
   }
 
@@ -684,16 +685,16 @@ struct PlayPage {
           .width('100%')
           .padding({
             left: this.leftInset,
-            right: this.rightInset,
-            bottom: this.bottomInset
+            right: this.rightInset
           })
         }
       }
       .layoutWeight(1)
       .height('100%')
-      .backgroundColor(this.playerFull ? '#000000' : AppTheme.BG)
+      .backgroundColor((this.playerFull || this.isLandscape()) ? '#000000' : AppTheme.BG)
       .padding({
-        top: (this.playerFull || this.isLandscape()) ? 0 : this.topInset
+        top: this.playerFull ? 0 : this.topInset,
+        left: (!this.playerFull && this.isLandscape()) ? this.leftInset : 0
       })
 
       // 2. 右侧 iPad 专属全高侧边栏 (仅在 iPad 平板横屏且未全屏时出现)
@@ -707,7 +708,7 @@ struct PlayPage {
         .border({ width: { left: 0.5 }, color: 'rgba(255, 255, 255, 0.10)' })
         .padding({
           top: this.topInset,
-          bottom: this.bottomInset
+          right: this.rightInset
         })
       }
     }
