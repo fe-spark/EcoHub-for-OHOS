@@ -11,10 +11,11 @@ import { pickNextFallbackStreamIndex } from '../components/live/LiveStreamSwitch
 import { PlayerWindow } from '../modules/player/PlayerWindow';
 import { VideoPlayer } from '../modules/player/VideoPlayer';
 import { LiveFeedStore } from '../services/LiveFeedStore';
+import { LiveEpgStore } from '../services/LiveEpgStore';
 import { LiveProbeRunner, LiveProbeSnapshot } from '../services/LiveProbeRunner';
 import { SourceProbeResult } from '../services/PlaySourceProbe';
 import { SourceGuard } from '../services/SourceGuard';
-import { LiveChannelItem, LiveChannelsPage, LiveGroupItem, LiveStreamItem } from '../types/LiveModels';
+import { LiveChannelItem, LiveChannelsPage, LiveEpgNow, LiveEpgProgram, LiveGroupItem, LiveStreamItem } from '../types/LiveModels';
 
 /** 电视直播二级播放页（进入即加载频道并起播；退出即销毁播放器与测速任务） */
 @Entry
@@ -49,7 +50,12 @@ struct LivePlayPage {
   @State private probingIndexes: number[] = [];
   @State private probeResults: SourceProbeResult[] = [];
   @State private bestIndex: number = -1;
+  @State private epgVersion: number = 0;
+  @State private epgPrograms: LiveEpgProgram[] = [];
+  @State private epgLoading: boolean = false;
 
+  private epgNowMap: Map<string, LiveEpgNow> = new Map<string, LiveEpgNow>();
+  private epgStore: LiveEpgStore = new LiveEpgStore();
   private feedStore: LiveFeedStore = new LiveFeedStore();
   private failedStreams: Set<number> = new Set<number>();
   private probeMap: Map<number, SourceProbeResult> = new Map<number, SourceProbeResult>();
@@ -60,9 +66,15 @@ struct LivePlayPage {
   private reconnectCb: () => void = () => {};
 
   aboutToAppear(): void {
+    this.epgStore.start((nextMap: Map<string, LiveEpgNow>) => {
+      this.epgNowMap = nextMap;
+      this.epgVersion += 1;
+    });
     this.reconnectCb = () => {
       this.activeChannel = null;
       this.lastTrackedKey = '';
+      this.epgStore.reset();
+      this.epgPrograms = [];
       this.probeRunner.resetForChannel();
       this.refreshList();
     };
@@ -75,6 +87,7 @@ struct LivePlayPage {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = -1;
     }
+    this.epgStore.dispose();
     this.feedStore.cancelPending();
     this.probeRunner.abort();
     SourceGuard.offReconnect(this.reconnectCb);
@@ -198,9 +211,11 @@ struct LivePlayPage {
         if (!seen.has(data.channels[i].key)) merged.push(data.channels[i]);
       }
       this.channels = merged;
+      this.epgStore.loadNowForKeys(merged.map((c: LiveChannelItem) => c.key), false);
       return;
     }
     this.channels = data.channels;
+    this.epgStore.loadNowForKeys(data.channels.map((c: LiveChannelItem) => c.key), false);
     const current = this.activeChannel;
     if (current) {
       const matched = data.channels.find((c: LiveChannelItem) => c.key === current.key);
@@ -242,6 +257,14 @@ struct LivePlayPage {
     this.activeChannel = ch;
     this.streamIndex = 0;
     this.reloadToken += 1;
+    this.epgLoading = true;
+    this.epgPrograms = [];
+    this.epgStore.loadPrograms(ch.key, (list: LiveEpgProgram[], currentKey: string) => {
+      if (this.activeChannel && this.activeChannel.key === currentKey) {
+        this.epgPrograms = list;
+        this.epgLoading = false;
+      }
+    });
     if (this.preferEnabled && ch.streams.length > 1) {
       this.startProbe(ch.streams, false);
     }
@@ -363,10 +386,20 @@ struct LivePlayPage {
       .height('100%')
   }
 
+  private activeEpgNow(): LiveEpgNow | undefined {
+    const _v = this.epgVersion;
+    if (!this.activeChannel || _v < 0) return undefined;
+    return this.epgNowMap.get(this.activeChannel.key);
+  }
+
   @Builder
   controlPanelView() {
     LiveControlPanel({
       channel: this.activeChannel,
+      epgCurrentTitle: this.activeEpgNow()?.current?.title || '',
+      epgProgress: this.activeEpgNow()?.progress || 0,
+      programs: this.epgPrograms,
+      epgLoading: this.epgLoading,
       streamIndex: this.streamIndex,
       preferEnabled: this.preferEnabled,
       isProbing: this.isProbing,
@@ -410,6 +443,8 @@ struct LivePlayPage {
       activeGroup: this.activeGroup,
       channels: this.channels,
       activeChannelKey: this.activeChannel?.key || '',
+      epgVersion: this.epgVersion,
+      epgNowMap: this.epgNowMap,
       keyword: this.keyword,
       totalChannels: this.totalChannels,
       filteredTotal: this.filteredTotal,
@@ -439,6 +474,11 @@ struct LivePlayPage {
         }, 220);
       },
       onSelectChannel: (ch: LiveChannelItem) => this.selectChannel(ch),
+      onLocateActive: () => {
+        if (this.activeChannel) {
+          this.ensurePlayingChannelLoaded(this.activeGroup, this.debouncedKeyword);
+        }
+      },
       onLoadMore: () => {
         this.loadPage(this.page + 1, true, this.activeGroup, this.debouncedKeyword, false);
       }

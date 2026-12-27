@@ -1,7 +1,14 @@
 import { HttpClient } from '../common/network/HttpClient';
 import { QueryParams } from '../common/utils/QueryParams';
 import { ApiEndpoint, ServerCompat } from '../services/ServerCompat';
-import { LiveChannelsPage, parseLiveChannelsPage } from '../types/LiveModels';
+import {
+  LiveChannelsPage,
+  LiveEpgNow,
+  LiveEpgProgram,
+  parseLiveChannelsPage,
+  parseLiveEpgNowMap,
+  parseLiveEpgPrograms
+} from '../types/LiveModels';
 
 export const LIVE_DEFAULT_PAGE_SIZE = 200;
 
@@ -34,5 +41,37 @@ export class LiveApi {
       throw new Error(res.msg || '直播频道获取失败');
     }
     return parseLiveChannelsPage(res.data as Object);
+  }
+
+  /** 批量获取频道当前节目与进度 */
+  static async getEpgNow(keys: string[], timeoutMs: number = 10000): Promise<Map<string, LiveEpgNow>> {
+    const clean = keys.map((k: string) => k.trim()).filter((k: string) => k.length > 0);
+    if (clean.length === 0) return new Map<string, LiveEpgNow>();
+    const params = new QueryParams().set('keys', clean.join(','));
+    const res = await HttpClient.getInstance().get(
+      ServerCompat.getInstance().endpoint(ApiEndpoint.LIVE_EPG_NOW),
+      params,
+      timeoutMs
+    );
+    if (res.code !== 0 || !res.data) {
+      return new Map<string, LiveEpgNow>();
+    }
+    return parseLiveEpgNowMap(res.data as Object);
+  }
+
+  /** 获取单频道当日节目单 */
+  static async getChannelEpg(key: string, timeoutMs: number = 10000): Promise<LiveEpgProgram[]> {
+    const trimmed = key.trim();
+    if (!trimmed) return [];
+    const params = new QueryParams().set('key', trimmed);
+    const res = await HttpClient.getInstance().get(
+      ServerCompat.getInstance().endpoint(ApiEndpoint.LIVE_EPG),
+      params,
+      timeoutMs
+    );
+    if (res.code !== 0 || !res.data) {
+      return [];
+    }
+    return parseLiveEpgPrograms(res.data as Object);
   }
 }
