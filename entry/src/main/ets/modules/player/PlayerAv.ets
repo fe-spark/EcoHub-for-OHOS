@@ -168,11 +168,14 @@ export class PlayerAv {
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "soundtouch", "1"); // 倍速变调补偿
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", "1");  // 丢帧保同步
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", "1");  // 网络断线重连
+      // 放开 HLS 分片后缀校验；伪装图片头分片由 HlsStripProxy 在端侧剥离
+      ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "allowed_extensions", "ALL");
       // 云端清洗含上游拉取和 TS 探测，首包可能超过普通 15s
       const timeoutUs = this.filteredOrigin.length > 0 ? "25000000" : "15000000";
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "timeout", timeoutUs);
       ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "dns_cache_clear", "1");
-      ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", "EcoHub-OHOS");
+      // 与测速端保持一致的 User-Agent，避免部分源拦截自定义 UA
+      ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", "Mozilla/5.0 (Mobile; OpenHarmony)");
 
       // 3. 绑定事件监听
       this.bindListeners(ijk, gen);
