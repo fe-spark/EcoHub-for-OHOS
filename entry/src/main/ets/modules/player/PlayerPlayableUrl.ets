@@ -2,6 +2,14 @@ import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { AppSettingsManager } from '../../services/AppSettingsManager';
 import { ServerConfigManager } from '../../services/ServerConfigManager';
+import { HlsStripProxy } from './HlsStripProxy';
+import { MAX_PLAYLIST_BYTES } from './HlsStripUtil';
+import { resolveRelativeUrl } from '../../services/PlaySourceProbeTypes';
+
+interface FetchedPlaylist {
+  text: string;
+  finalUrl: string;
+}
 
 /**
  * 把采集站塞进一条字符串里的多地址，以及只含 EXT-X-STREAM-INF 的主列表，
@@ -13,7 +21,7 @@ export interface PlayableSource {
 }
 
 export class PlayerPlayableUrl {
-  private static readonly FETCH_MS: number = 1500;
+  private static readonly FETCH_MS: number = 3500;
 
   static firstUrl(raw: string): string {
     const text = raw.trim();
@@ -47,12 +55,36 @@ export class PlayerPlayableUrl {
     return path.indexOf('.m3u8') >= 0;
   }
 
-  private static async fetchText(url: string, timeoutMs: number = PlayerPlayableUrl.FETCH_MS): Promise<string> {
+  private static async fetchPlaylist(url: string, timeoutMs: number = PlayerPlayableUrl.FETCH_MS): Promise<FetchedPlaylist> {
     const client = http.createHttp();
+    let finalUrl = url;
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    let overflowed = false;
     try {
-      const res = await client.request(url, {
+      client.on('headersReceive', (header: Object) => {
+        const loc = PlayerPlayableUrl.headerOf(header, 'location').trim();
+        if (loc.length > 0) {
+          finalUrl = resolveRelativeUrl(finalUrl, loc);
+          chunks.length = 0;
+          total = 0;
+        }
+      });
+      client.on('dataReceive', (chunk: ArrayBuffer) => {
+        if (overflowed) {
+          return;
+        }
+        if (total + chunk.byteLength > MAX_PLAYLIST_BYTES) {
+          overflowed = true;
+          try { client.destroy(); } catch (_e) {}
+          return;
+        }
+        const copy = new Uint8Array(chunk).slice();
+        chunks.push(copy);
+        total += copy.byteLength;
+      });
+      const statusCode = await client.requestInStream(url, {
         method: http.RequestMethod.GET,
-        expectDataType: http.HttpDataType.STRING,
         connectTimeout: timeoutMs,
         readTimeout: timeoutMs,
         header: {
@@ -60,13 +92,20 @@ export class PlayerPlayableUrl {
           'Accept': '*/*'
         }
       });
-      if (res.responseCode < 200 || res.responseCode >= 300) {
-        return '';
+      if (overflowed || statusCode < 200 || statusCode >= 300) {
+        return { text: '', finalUrl };
       }
-      return PlayerPlayableUrl.bodyText(res.result);
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (let i = 0; i < chunks.length; i++) {
+        merged.set(chunks[i], offset);
+        offset += chunks[i].byteLength;
+      }
+      const decoder = util.TextDecoder.create('utf-8');
+      return { text: decoder.decodeToString(merged), finalUrl };
     } catch (err) {
       console.error(`[PlayerPlayableUrl] 读取列表失败: ${JSON.stringify(err)}`);
-      return '';
+      return { text: '', finalUrl };
     } finally {
       client.destroy();
     }
@@ -386,12 +425,19 @@ export class PlayerPlayableUrl {
     }
 
     let curUrl = first;
-    for (let hop = 0; hop < 2; hop++) {
+    let curText = '';
+    for (let hop = 0; hop < 3; hop++) {
       if (!PlayerPlayableUrl.isM3u8(curUrl)) {
         break;
       }
-      const text = await PlayerPlayableUrl.fetchText(curUrl, PlayerPlayableUrl.FETCH_MS);
-      if (text.length === 0 || !PlayerPlayableUrl.isMasterPlaylist(text)) {
+      const fetched = await PlayerPlayableUrl.fetchPlaylist(curUrl, PlayerPlayableUrl.FETCH_MS);
+      const text = fetched.text;
+      if (text.length === 0) {
+        break;
+      }
+      curUrl = fetched.finalUrl || curUrl;
+      curText = text;
+      if (!PlayerPlayableUrl.isMasterPlaylist(text)) {
         break;
       }
       const variant = PlayerPlayableUrl.bestVariant(text);
@@ -403,6 +449,16 @@ export class PlayerPlayableUrl {
         break;
       }
       curUrl = next;
+      curText = '';
+    }
+    if (curText.length > 0 && HlsStripProxy.shouldProxyPlaylist(curText)) {
+      try {
+        const proxyUrl = await HlsStripProxy.getInstance().registerPlaylist(curUrl, curText);
+        console.info(`[PlayerPlayableUrl] 检测到伪装分片后缀，切换本地剥头代理`);
+        return { playUrl: proxyUrl, fallbackUrl: '' };
+      } catch (err) {
+        console.error(`[PlayerPlayableUrl] 启动本地剥头代理失败，回退直连: ${JSON.stringify(err)}`);
+      }
     }
     return { playUrl: curUrl, fallbackUrl: '' };
   }
