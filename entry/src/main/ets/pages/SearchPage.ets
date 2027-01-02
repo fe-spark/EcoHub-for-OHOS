@@ -459,7 +459,7 @@ struct SearchPage {
               this.hideKeyboard();
               NavUtil.openPlay(
                 selected.id,
-                selected.sourceId,
+                '',
                 undefined,
                 undefined,
                 selected.sourceMid > 0 ? `${selected.sourceMid}` : '',

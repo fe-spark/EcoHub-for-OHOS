@@ -9,11 +9,10 @@ const SHEET_TILE_MIN_H = 38;
 const SHEET_WIDE_TILE_MIN_H = 48;
 
 /**
- * 半屏全部选集弹窗（正逆序切换、大集数分组与高密度网格）
+ * 半屏全部选集弹窗内容（由宿主 bindSheet 承载，支持原生下拉关闭）
  */
-@CustomDialog
+@Component
 export struct PlayEpisodeSheet {
-  controller?: CustomDialogController;
   sources: PlaySource[] = [];
   playingSourceId: string = '';
   initViewingSourceId: string = '';
@@ -23,6 +22,7 @@ export struct PlayEpisodeSheet {
   remarks: string = '';
   onSelectEpisode?: (sourceId: string, index: number) => void;
   onReversedChange?: (reversed: boolean) => void;
+  onClose?: () => void;
 
   @State private viewingSourceId: string = '';
   @State private isReversed: boolean = false;
@@ -30,9 +30,6 @@ export struct PlayEpisodeSheet {
   @State private groupIndexes: number[] = [];
   @State private cachedVisibleEps: EpisodeEntry[] = [];
   @State private cachedIsWide: boolean = false;
-  @StorageLink('WINDOW_WIDTH') private windowWidth: number = 360;
-  @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640;
-  @StorageLink('SAFE_INSET_TOP') private topInset: number = 0;
   @StorageLink('SAFE_INSET_BOTTOM') private bottomInset: number = 16;
   @StorageLink('WIDTH_BP') private widthBp: string = 'sm';
 
@@ -45,21 +42,6 @@ export struct PlayEpisodeSheet {
     this.isReversed = this.initReversed;
     this.syncGroupFromPlayingEpisode();
     this.refreshVisibleCache();
-  }
-
-  private useWideLayout(): boolean {
-    return this.isSplit || (this.windowWidth > this.windowHeight && this.windowHeight > 0);
-  }
-
-  private sheetHeight(): number {
-    if (this.useWideLayout()) {
-      return this.windowHeight * 0.85;
-    }
-    const playerBottom = this.topInset + this.windowWidth * 9 / 16;
-    const maxH = this.windowHeight * 0.72;
-    const minH = Math.min(280, maxH);
-    const raw = this.windowHeight - playerBottom;
-    return Math.min(Math.max(minH, raw), maxH);
   }
 
   private episodeList(): MovieUrlInfo[] {
@@ -274,8 +256,8 @@ export struct PlayEpisodeSheet {
           PlayEpisodeHelper.showEpisodeTitle(this.getUIContext(), ep.episode);
           return;
         }
-        if (this.controller) {
-          this.controller.close();
+        if (this.onClose) {
+          this.onClose();
         }
         this.onSelectEpisode(this.viewingSourceId, origIndex);
       })
@@ -367,14 +349,14 @@ export struct PlayEpisodeSheet {
         .borderRadius(15)
         .backgroundColor('rgba(255, 255, 255, 0.08)')
         .onClick(() => {
-          if (this.controller) {
-            this.controller.close();
+          if (this.onClose) {
+            this.onClose();
           }
         })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
-      .padding({ left: 14, right: 12, top: 12, bottom: 8 })
+      .padding({ left: 14, right: 12, top: 4, bottom: 8 })
 
       // 2. 大选集分段分组胶囊 (>100集时显示)
       if (this.needsGrouping()) {
@@ -429,10 +411,8 @@ export struct PlayEpisodeSheet {
       }
     }
     .width('100%')
+    .height('100%')
     .alignItems(HorizontalAlign.Start)
-    .constraintSize({ maxWidth: this.useWideLayout() ? 540 : 1000 })
-    .height(this.sheetHeight())
     .backgroundColor(AppTheme.BG_ELEVATED)
-    .borderRadius({ topLeft: 16, topRight: 16 })
   }
 }

@@ -3,9 +3,9 @@ import { AppTheme } from '../../common/constants/AppTheme';
 import { AppIcon } from '../common/AppIcon';
 import { FormatUtil } from '../../common/utils/FormatUtil';
 
-@CustomDialog
+/** 影片详细信息弹窗内容（由宿主 bindSheet 承载，支持原生下拉关闭） */
+@Component
 export struct FilmDetailDialog {
-  controller?: CustomDialogController;
   name: string = '';
   scoreText: string = '';
   sourceName: string = '';
@@ -13,6 +13,7 @@ export struct FilmDetailDialog {
   director: string = '';
   actor: string = '';
   plot: string = '';
+  onClose?: () => void;
   @StorageLink('SAFE_INSET_BOTTOM') private bottomInset: number = 16;
   @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640;
 
@@ -22,15 +23,6 @@ export struct FilmDetailDialog {
 
   build() {
     Column() {
-      // 顶部拖拽指示把手
-      Column()
-        .width(36)
-        .height(4)
-        .borderRadius(2)
-        .backgroundColor('rgba(255, 255, 255, 0.22)')
-        .margin({ top: 8, bottom: 12 })
-        .alignSelf(ItemAlign.Center)
-
       // 标题栏：详细信息 + 关闭按钮
       Row() {
         Row({ space: 6 }) {
@@ -61,8 +53,8 @@ export struct FilmDetailDialog {
         .backgroundColor('rgba(255, 255, 255, 0.08)')
         .borderRadius(15)
         .onClick(() => {
-          if (this.controller) {
-            this.controller.close();
+          if (this.onClose) {
+            this.onClose();
           }
         })
       }
@@ -259,16 +251,14 @@ export struct FilmDetailDialog {
         .borderRadius(AppTheme.RADIUS_PILL)
         .margin({ top: this.isLandscape() ? 8 : 12 })
         .onClick(() => {
-          if (this.controller) {
-            this.controller.close();
+          if (this.onClose) {
+            this.onClose();
           }
         })
     }
     .width('100%')
-    .constraintSize({ maxWidth: 600, maxHeight: '88%' })
     .padding({ left: 16, right: 16, top: 4, bottom: Math.max(16, this.bottomInset) })
-    .backgroundColor('#181A22')
-    .borderRadius({ topLeft: 20, topRight: 20 })
+    .backgroundColor(AppTheme.BG_ELEVATED)
     .alignItems(HorizontalAlign.Start)
     .justifyContent(FlexAlign.Start)
   }

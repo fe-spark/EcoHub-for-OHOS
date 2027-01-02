@@ -14,6 +14,9 @@ export struct NoticeDialog {
   @State private cardScale: number = 0.72;
   @State private cardOpacity: number = 0;
   @State private contentActualHeight: number = 0;
+  @State private dragOffsetY: number = 0;
+  private contentScroller: Scroller = new Scroller();
+  private canDragDismiss: boolean = false;
   private isClosing: boolean = false;
 
   @StorageLink('SAFE_INSET_TOP') private topInset: number = 0;
@@ -51,17 +54,29 @@ export struct NoticeDialog {
     WindowBar.setImmersiveOverlay(false);
   }
 
-  private handleConfirm(): void {
+  private handleConfirm(slideDown: boolean = false): void {
     if (this.isClosing) {
       return;
     }
     this.isClosing = true;
     this.maskOpacity = 0;
-    this.cardScale = 0.85;
+    this.cardScale = slideDown ? 0.96 : 0.85;
+    if (slideDown) {
+      this.dragOffsetY = Math.max(this.dragOffsetY + 120, 180);
+    }
     this.cardOpacity = 0;
     setTimeout(() => {
       this.onClose();
     }, 200);
+  }
+
+  private isContentAtTop(): boolean {
+    try {
+      const offset = this.contentScroller.currentOffset();
+      return !offset || offset.yOffset <= 1;
+    } catch (_e) {
+      return true;
+    }
   }
 
   build() {
@@ -80,6 +95,15 @@ export struct NoticeDialog {
 
       Column() {
         Column() {
+          // 顶部下拉关闭指示把手
+          Column()
+            .width(36)
+            .height(4)
+            .borderRadius(2)
+            .backgroundColor('rgba(255, 255, 255, 0.22)')
+            .margin({ bottom: this.isLandscape() ? 8 : 10 })
+            .alignSelf(ItemAlign.Center)
+
           Row({ space: 10 }) {
             Stack({ alignContent: Alignment.Center }) {
               Column()
@@ -121,7 +145,7 @@ export struct NoticeDialog {
           .alignItems(VerticalAlign.Center)
           .margin({ bottom: this.isLandscape() ? 10 : 14 })
 
-          Scroll() {
+          Scroll(this.contentScroller) {
             Column() {
               MarkdownView({
                 content: this.content,
@@ -169,10 +193,40 @@ export struct NoticeDialog {
         .border({ width: 0.5, color: 'rgba(255, 255, 255, 0.10)' })
         .shadow({ radius: 24, color: 'rgba(0, 0, 0, 0.5)', offsetY: 8 })
         .scale({ x: this.cardScale, y: this.cardScale })
+        .translate({ y: this.dragOffsetY })
         .opacity(this.cardOpacity)
         .animation({
           curve: curves.springMotion(0.38, 0.65, 0)
         })
+        .parallelGesture(
+          PanGesture({ direction: PanDirection.Vertical, distance: 6 })
+            .onActionStart(() => {
+              this.canDragDismiss = this.isContentAtTop();
+            })
+            .onActionUpdate((event: GestureEvent) => {
+              if (!this.canDragDismiss || this.isClosing) {
+                return;
+              }
+              this.dragOffsetY = event.offsetY > 0 ? event.offsetY : 0;
+            })
+            .onActionEnd((event: GestureEvent) => {
+              if (!this.canDragDismiss || this.isClosing) {
+                return;
+              }
+              if (event.offsetY > 72 || (event.offsetY > 24 && event.velocityY > 600)) {
+                this.handleConfirm(true);
+              } else {
+                this.dragOffsetY = 0;
+              }
+              this.canDragDismiss = false;
+            })
+            .onActionCancel(() => {
+              this.canDragDismiss = false;
+              if (!this.isClosing) {
+                this.dragOffsetY = 0;
+              }
+            })
+        )
         .onClick(() => {})
       }
       .width('100%')

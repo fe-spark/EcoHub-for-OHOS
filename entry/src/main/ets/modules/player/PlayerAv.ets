@@ -25,6 +25,7 @@ export class PlayerAvListener {
   onSeeked: (timeSec: number, seq: number) => void = (_timeSec: number, _seq: number) => {};
   onBuffer: (buffered: number) => void = (_buffered: number) => {};
   onStalled: (stalled: boolean) => void = (_stalled: boolean) => {};
+  onMediaAdvancing: (advancing: boolean) => void = (_advancing: boolean) => {};
   onVideoSize: (width: number, height: number) => void = (_width: number, _height: number) => {};
 }
 
@@ -34,6 +35,7 @@ export class PlayerAvListener {
 export class PlayerAv {
   static readonly MS_PER_SEC: number = 1000;
   static readonly STALL_THRESHOLD_MS: number = 2000;
+  static readonly ADVANCING_PAUSE_MS: number = 500;
   static readonly EOF_STALL_GUARD_MS: number = 300;
 
   readonly listener: PlayerAvListener = new PlayerAvListener();
@@ -54,6 +56,7 @@ export class PlayerAv {
   private lastProgressMs: number = -1;
   private lastProgressAdvanceAt: number = 0;
   private stallEmitted: boolean = false;
+  private advancingEmitted: boolean = false;
 
   setXComponentContext(context: object, surfaceId: string): void {
     console.info(`[PlayerAv] setXComponentContext: ${surfaceId}`);
@@ -154,7 +157,7 @@ export class PlayerAv {
       console.info(`[PlayerAv] startPlayInternal: ${PlayerAv.logTarget(playable)}, surfaceId: ${this.surfaceId}`);
       const ijk = IjkMediaPlayer.getInstance();
       this.ijk = ijk;
-      ijk.setDebug(true);
+      ijk.setDebug(false);
 
       // 1. 绑定 XComponent 上下文并指定 SURFACE 硬件渲染模式（核心！必须为 SURFACE 才能渲染画面）
       ijk.setContext(this.xContext, this.surfaceId);
@@ -356,6 +359,7 @@ export class PlayerAv {
         if (gen !== this.gen || this.ijk !== ijk) return;
         if (what === 701) {
           this.lastProgressAdvanceAt = Date.now();
+          this.emitAdvancing(false);
           this.emitStalled(true);
         } else if (what === 702 || what === 3) {
           // 重置卡顿计时；若后续进度仍未推进，轮询看门狗会再次切回 stalled
@@ -375,9 +379,18 @@ export class PlayerAv {
     this.listener.onStalled(stalled);
   }
 
+  private emitAdvancing(advancing: boolean): void {
+    if (this.advancingEmitted === advancing) {
+      return;
+    }
+    this.advancingEmitted = advancing;
+    this.listener.onMediaAdvancing(advancing);
+  }
+
   private resetProgressWatch(clearStall: boolean): void {
     this.lastProgressMs = -1;
     this.lastProgressAdvanceAt = 0;
+    this.emitAdvancing(false);
     if (clearStall) {
       this.emitStalled(false);
     }
@@ -400,15 +413,27 @@ export class PlayerAv {
         this.lastProgressMs = curMs;
         this.lastProgressAdvanceAt = now;
         this.emitStalled(false);
+        this.emitAdvancing(true);
       } else if (!this.userPaused) {
         const nearEof = durMs > 0 && curMs >= durMs - PlayerAv.EOF_STALL_GUARD_MS;
+        if (!playing) {
+          this.emitAdvancing(false);
+        }
         if (!nearEof) {
           if (this.lastProgressAdvanceAt <= 0) {
             this.lastProgressAdvanceAt = now;
-          } else if (now - this.lastProgressAdvanceAt >= PlayerAv.STALL_THRESHOLD_MS) {
-            this.emitStalled(true);
+          } else {
+            const idleMs = now - this.lastProgressAdvanceAt;
+            if (idleMs >= PlayerAv.ADVANCING_PAUSE_MS) {
+              this.emitAdvancing(false);
+            }
+            if (idleMs >= PlayerAv.STALL_THRESHOLD_MS) {
+              this.emitStalled(true);
+            }
           }
         }
+      } else {
+        this.emitAdvancing(false);
       }
       if (playing) {
         const curSec = curMs > 0 ? curMs / PlayerAv.MS_PER_SEC : 0;

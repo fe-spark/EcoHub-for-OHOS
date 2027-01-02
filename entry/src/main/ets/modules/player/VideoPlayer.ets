@@ -80,7 +80,10 @@ export struct VideoPlayer {
   @State private opening: boolean = true;
   @State private errorText: string = '';
   @State private seeking: boolean = false;
+  @State private dragging: boolean = false;
+  private dragAnchorTime: number = 0;
   @State private stalled: boolean = false;
+  @State private mediaAdvancing: boolean = false;
   @State private ready: boolean = false;
   @State private videoWidth: number = 0;
   @State private videoHeight: number = 0;
@@ -259,6 +262,11 @@ export struct VideoPlayer {
         this.syncFromState();
       }
     };
+    l.onMediaAdvancing = (advancing: boolean) => {
+      if (this.state.live() && this.mediaAdvancing !== advancing) {
+        this.mediaAdvancing = advancing;
+      }
+    };
   }
 
   onPageActiveChange(): void {
@@ -416,13 +424,16 @@ export struct VideoPlayer {
   private closeCastDialog(): void { this.castOpenSeq = 0; this.castBridge.closeCastDialog(); }
 
   private syncCastUi(): void {
+    const casting = this.castBridge.isCasting() || !!this.castBridge.deviceName;
     this.castDevice = this.castBridge.device; this.castDeviceName = this.castBridge.deviceName;
     this.castConnectedUsn = this.castBridge.connectedUsn; this.castStartSec = this.castBridge.startSec;
     this.castPhase = this.castBridge.phase; this.castTransport = this.castBridge.transportState;
-    this.currentTime = this.castBridge.positionSec;
-    this.duration = this.castBridge.durationSec > 0 ? this.castBridge.durationSec : this.duration;
+    if (casting) {
+      this.currentTime = this.castBridge.positionSec;
+      this.duration = this.castBridge.durationSec > 0 ? this.castBridge.durationSec : this.duration;
+    }
     if (this.onCastStateChange) {
-      this.onCastStateChange(this.castBridge.isCasting() || !!this.castDeviceName, this.castDeviceName);
+      this.onCastStateChange(casting, this.castDeviceName);
     }
   }
 
@@ -480,7 +491,7 @@ export struct VideoPlayer {
   private castHost(): PlayerCastHost {
     return {
       state: this.state, playerAv: this.playerAv, watcher: this.watcher, audioBridge: this.actions.audioBridge,
-      videoUrl: this.videoUrl, title: this.title, hasNext: () => this.hasNext, volumeIndex: this.volumeIndex,
+      getVideoUrl: () => this.videoUrl, getTitle: () => this.title, hasNext: () => this.hasNext, getVolumeIndex: () => this.volumeIndex,
       onEnded: this.onEnded, onProgress: this.onProgress,
       syncFromState: () => this.syncFromState(), syncKeepScreen: () => this.syncKeepScreen(),
       remountPlayer: () => this.remountPlayer(), pulseHud: () => this.pulseHud(),
@@ -558,7 +569,13 @@ export struct VideoPlayer {
       isCasting: () => this.castBridge.isCasting(), isLive: () => this.isLive, canPlay: () => this.state.canPlay(),
       isPlaying: () => this.state.isPlaying, isReady: () => this.state.ready,
       isOpening: () => this.state.opening, isDragging: () => this.state.dragging,
-      setDragging: (d: boolean) => { this.state.dragging = d; },
+      setDragging: (d: boolean) => {
+        if (d && !this.dragging) {
+          this.dragAnchorTime = this.currentTime;
+        }
+        this.state.dragging = d;
+        this.dragging = d;
+      },
       getDuration: () => this.duration, getCurrentTime: () => this.currentTime,
       setCurrentTime: (t: number) => { this.currentTime = t; this.state.currentTime = t; },
       getPlayerW: () => this.playerW, getPlayerH: () => this.playerH, getContext: () => this.ctx(),
@@ -591,8 +608,8 @@ export struct VideoPlayer {
           filmId: this.filmId,
           episode: this.episode,
           filmTitle: this.filmTitle,
-          currentTime: this.currentTime,
-          playing: this.isPlaying && this.playRequested && !this.completed && !this.stalled && !this.opening,
+          currentTime: this.dragging ? this.dragAnchorTime : this.currentTime,
+          playing: this.pageActive && this.isPlaying && this.playRequested && this.mediaAdvancing && !this.completed && !this.stalled && !this.opening && !this.seeking && !this.dragging,
           visible: this.danmakuEnabled,
           playbackSpeed: PlayerSpeed.of(this.speedIndex),
           reloadToken: this.danmakuReloadToken,

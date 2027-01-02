@@ -24,6 +24,9 @@ export struct VersionUpdateDialog {
   @State private cardScale: number = 0.72;
   @State private cardOpacity: number = 0;
   @State private notesActualHeight: number = 0;
+  @State private dragOffsetY: number = 0;
+  private notesScroller: Scroller = new Scroller();
+  private canDragDismiss: boolean = false;
   private isClosing: boolean = false;
 
   @StorageLink('SAFE_INSET_TOP') private topInset: number = 0;
@@ -50,17 +53,29 @@ export struct VersionUpdateDialog {
     WindowBar.setImmersiveOverlay(false);
   }
 
-  private handleClose(): void {
+  private handleClose(slideDown: boolean = false): void {
     if (this.isClosing) {
       return;
     }
     this.isClosing = true;
     this.maskOpacity = 0;
-    this.cardScale = 0.85;
+    this.cardScale = slideDown ? 0.96 : 0.85;
+    if (slideDown) {
+      this.dragOffsetY = Math.max(this.dragOffsetY + 120, 180);
+    }
     this.cardOpacity = 0;
     setTimeout(() => {
       this.onClose();
     }, 200);
+  }
+
+  private isNotesAtTop(): boolean {
+    try {
+      const offset = this.notesScroller.currentOffset();
+      return !offset || offset.yOffset <= 1;
+    } catch (_e) {
+      return true;
+    }
   }
 
   private handleUpdate(): void {
@@ -95,6 +110,15 @@ export struct VersionUpdateDialog {
       // 卡片放在安全区内居中，横屏避开刘海与手势条
       Column() {
         Column() {
+          // 顶部下拉关闭指示把手
+          Column()
+            .width(36)
+            .height(4)
+            .borderRadius(2)
+            .backgroundColor('rgba(255, 255, 255, 0.22)')
+            .margin({ bottom: this.isLandscape() ? 6 : 10 })
+            .alignSelf(ItemAlign.Center)
+
           Row() {
             Stack({ alignContent: Alignment.Center }) {
               Column()
@@ -162,7 +186,7 @@ export struct VersionUpdateDialog {
             .backgroundColor('rgba(255, 255, 255, 0.08)')
             .margin({ bottom: this.isLandscape() ? 6 : AppTheme.SPACE_SM })
 
-          Scroll() {
+          Scroll(this.notesScroller) {
             Column() {
               if (this.updateInfo.releaseName && this.updateInfo.releaseName !== `v${this.updateInfo.latestVersion}`) {
                 Text(this.updateInfo.releaseName)
@@ -283,10 +307,40 @@ export struct VersionUpdateDialog {
         .border({ width: 1, color: 'rgba(255, 255, 255, 0.08)' })
         .shadow({ radius: 24, color: 'rgba(0, 0, 0, 0.5)', offsetY: 8 })
         .scale({ x: this.cardScale, y: this.cardScale })
+        .translate({ y: this.dragOffsetY })
         .opacity(this.cardOpacity)
         .animation({
           curve: curves.springMotion(0.38, 0.65, 0)
         })
+        .parallelGesture(
+          PanGesture({ direction: PanDirection.Vertical, distance: 6 })
+            .onActionStart(() => {
+              this.canDragDismiss = this.isNotesAtTop();
+            })
+            .onActionUpdate((event: GestureEvent) => {
+              if (!this.canDragDismiss || this.isClosing) {
+                return;
+              }
+              this.dragOffsetY = event.offsetY > 0 ? event.offsetY : 0;
+            })
+            .onActionEnd((event: GestureEvent) => {
+              if (!this.canDragDismiss || this.isClosing) {
+                return;
+              }
+              if (event.offsetY > 72 || (event.offsetY > 24 && event.velocityY > 600)) {
+                this.handleClose(true);
+              } else {
+                this.dragOffsetY = 0;
+              }
+              this.canDragDismiss = false;
+            })
+            .onActionCancel(() => {
+              this.canDragDismiss = false;
+              if (!this.isClosing) {
+                this.dragOffsetY = 0;
+              }
+            })
+        )
         .onClick(() => {})
       }
       .width('100%')

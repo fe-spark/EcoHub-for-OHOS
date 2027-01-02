@@ -26,40 +26,21 @@ export function defaultDanmakuLoadState(): DanmakuLoadState {
 }
 
 /**
- * 半屏弹幕管理与选片弹窗（开关控制、加载状态详情、失败重试与候选作品切换）
+ * 半屏弹幕管理与选片弹窗内容（由宿主 bindSheet 承载，支持原生下拉关闭）
  */
-@CustomDialog
+@Component
 export struct DanmakuCandidateSheet {
-  controller?: CustomDialogController;
   filmId: string = '';
   episode: number = 1;
-  isSplit: boolean = false;
   onToggleEnabled?: () => void;
   onReload?: () => void;
+  onClose?: () => void;
 
   @StorageProp(APP_KEY_DANMAKU_STATE) private loadState: DanmakuLoadState = defaultDanmakuLoadState();
   @StorageLink('SETTING_DANMAKU_ENABLED') private danmakuEnabled: boolean = true;
-  @StorageLink('WINDOW_WIDTH') private windowWidth: number = 360;
-  @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640;
-  @StorageLink('SAFE_INSET_TOP') private topInset: number = 0;
   @StorageLink('SAFE_INSET_BOTTOM') private bottomInset: number = 16;
   @State private submitting: boolean = false;
   @State private activeTab: number = 0; // 0: 全网选片, 1: 显示设置
-
-  private useWideLayout(): boolean {
-    return this.isSplit || (this.windowWidth > this.windowHeight && this.windowHeight > 0);
-  }
-
-  private sheetHeight(): number {
-    if (this.useWideLayout()) {
-      return this.windowHeight * 0.85;
-    }
-    const playerBottom = this.topInset + this.windowWidth * 9 / 16;
-    const maxH = this.windowHeight * 0.72;
-    const minH = Math.min(280, maxH);
-    const raw = this.windowHeight - playerBottom;
-    return Math.min(Math.max(minH, raw), maxH);
-  }
 
   private async selectCandidate(item: DanmakuCandidate): Promise<void> {
     if (this.submitting) {
@@ -197,14 +178,14 @@ export struct DanmakuCandidateSheet {
         .borderRadius(15)
         .backgroundColor('rgba(255, 255, 255, 0.08)')
         .onClick(() => {
-          if (this.controller) {
-            this.controller.close();
+          if (this.onClose) {
+            this.onClose();
           }
         })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
-      .padding({ left: 14, right: 12, top: 12, bottom: 8 })
+      .padding({ left: 14, right: 12, top: 4, bottom: 8 })
 
       // 2. 弹幕开关与状态汇总卡片
       Row({ space: 10 }) {
@@ -401,9 +382,7 @@ export struct DanmakuCandidateSheet {
       }
     }
     .width('100%')
-    .constraintSize({ maxWidth: this.useWideLayout() ? 540 : 1000 })
-    .height(this.sheetHeight())
+    .height('100%')
     .backgroundColor(AppTheme.BG_ELEVATED)
-    .borderRadius({ topLeft: 16, topRight: 16 })
   }
 }

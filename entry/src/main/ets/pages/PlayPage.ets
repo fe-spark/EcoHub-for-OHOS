@@ -72,7 +72,7 @@ struct PlayPage {
   @State private preferredSourceId: string = '';
   private preferRunner: PlaySourcePreferRunner = new PlaySourcePreferRunner();
   private hasProbedForFilm: boolean = false;
-  private danmakuSheetDialog: CustomDialogController | null = null;
+  @State private showDanmakuSheet: boolean = false;
   @StorageLink('WINDOW_WIDTH') private windowWidth: number = 360;
   @StorageLink('WINDOW_HEIGHT') private windowHeight: number = 640;
   @StorageLink('WIDTH_BP') private widthBp: string = 'sm';
@@ -174,10 +174,7 @@ struct PlayPage {
   }
 
   private closeDanmakuSheet(): void {
-    if (this.danmakuSheetDialog) {
-      this.danmakuSheetDialog.close();
-      this.danmakuSheetDialog = null;
-    }
+    this.showDanmakuSheet = false;
   }
 
   private resetDanmakuState(): void {
@@ -293,6 +290,7 @@ struct PlayPage {
     this.preferRunner.startProbe({
       sources: this.sources,
       episodeIndex: this.episodeIndex,
+      prioritySourceId: this.playingSourceId,
       onUpdate: (snap: PreferSnapshot) => this.applyPreferSnapshot(snap)
     });
   }
@@ -489,32 +487,24 @@ struct PlayPage {
     if (!this.canDanmakuNow()) {
       return;
     }
-    if (this.danmakuSheetDialog) {
-      this.danmakuSheetDialog.close();
-      this.danmakuSheetDialog = null;
-    }
-    this.danmakuSheetDialog = new CustomDialogController({
-      builder: DanmakuCandidateSheet({
-        filmId: this.filmId,
-        episode: this.episodeIndex + 1,
-        isSplit: this.isLandscape() && !this.playerFull,
-        onToggleEnabled: () => {
-          this.toggleDanmaku();
-        },
-        onReload: () => {
-          this.danmakuReloadToken += 1;
-        }
-      }),
-      autoCancel: true,
-      alignment: DialogAlignment.Bottom,
-      customStyle: true,
-      backgroundColor: Color.Transparent,
-      maskColor: 'rgba(0, 0, 0, 0.45)',
-      cancel: () => {
-        this.danmakuSheetDialog = null;
+    this.showDanmakuSheet = true;
+  }
+
+  @Builder
+  danmakuSheetContent() {
+    DanmakuCandidateSheet({
+      filmId: this.filmId,
+      episode: this.episodeIndex + 1,
+      onToggleEnabled: () => {
+        this.toggleDanmaku();
+      },
+      onReload: () => {
+        this.danmakuReloadToken += 1;
+      },
+      onClose: () => {
+        this.showDanmakuSheet = false;
       }
-    });
-    this.danmakuSheetDialog.open();
+    })
   }
   @Builder
   playTabItem(title: string, index: number) {
@@ -769,5 +759,15 @@ struct PlayPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.playerFull ? '#000000' : AppTheme.BG)
+    .bindSheet($$this.showDanmakuSheet, this.danmakuSheetContent(), {
+      height: this.isLandscape() ? '85%' : '62%',
+      dragBar: true,
+      showClose: false,
+      preferType: SheetType.BOTTOM,
+      backgroundColor: AppTheme.BG_ELEVATED,
+      onDisappear: () => {
+        this.showDanmakuSheet = false;
+      }
+    })
   }
 }

@@ -11,6 +11,22 @@ export struct ServerHistoryDialog {
   onDelete: (item: string) => void = (_item: string) => {};
   onClearAll: () => void = () => {};
 
+  @State private dragOffsetY: number = 0;
+  private listScroller: Scroller = new Scroller();
+  private canDragDismiss: boolean = false;
+
+  private isListAtTop(): boolean {
+    if (this.history.length === 0) {
+      return true;
+    }
+    try {
+      const offset = this.listScroller.currentOffset();
+      return !offset || offset.yOffset <= 1;
+    } catch (_e) {
+      return true;
+    }
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column()
@@ -22,6 +38,15 @@ export struct ServerHistoryDialog {
         })
 
       Column() {
+        // 顶部下拉关闭指示把手
+        Column()
+          .width(36)
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor('rgba(255, 255, 255, 0.22)')
+          .margin({ top: 10, bottom: 2 })
+          .alignSelf(ItemAlign.Center)
+
         Row() {
           Row() {
             AppIcon({ src: $r('sys.symbol.clock_fill'), iconSize: 16, color: AppTheme.ACCENT })
@@ -64,7 +89,7 @@ export struct ServerHistoryDialog {
         .width('100%')
         .justifyContent(FlexAlign.SpaceBetween)
         .alignItems(VerticalAlign.Center)
-        .padding({ left: 16, right: 12, top: 16, bottom: 12 })
+        .padding({ left: 16, right: 12, top: 8, bottom: 12 })
 
         if (this.history.length === 0) {
           Column() {
@@ -76,7 +101,7 @@ export struct ServerHistoryDialog {
           .height(140)
           .justifyContent(FlexAlign.Center)
         } else {
-          List({ space: 8 }) {
+          List({ space: 8, scroller: this.listScroller }) {
             ForEach(this.history, (item: string) => {
               ListItem() {
                 Row() {
@@ -159,6 +184,35 @@ export struct ServerHistoryDialog {
       .border({ width: 0.5, color: AppTheme.BORDER })
       .shadow({ radius: 28, color: 'rgba(0, 0, 0, 0.8)', offsetY: 12 })
       .clip(true)
+      .translate({ y: this.dragOffsetY })
+      .animation({ duration: 200, curve: Curve.EaseOut })
+      .parallelGesture(
+        PanGesture({ direction: PanDirection.Vertical, distance: 6 })
+          .onActionStart(() => {
+            this.canDragDismiss = this.isListAtTop();
+          })
+          .onActionUpdate((event: GestureEvent) => {
+            if (!this.canDragDismiss) {
+              return;
+            }
+            this.dragOffsetY = event.offsetY > 0 ? event.offsetY : 0;
+          })
+          .onActionEnd((event: GestureEvent) => {
+            if (!this.canDragDismiss) {
+              return;
+            }
+            if (event.offsetY > 72 || (event.offsetY > 24 && event.velocityY > 600)) {
+              this.onClose();
+            } else {
+              this.dragOffsetY = 0;
+            }
+            this.canDragDismiss = false;
+          })
+          .onActionCancel(() => {
+            this.canDragDismiss = false;
+            this.dragOffsetY = 0;
+          })
+      )
     }
     .width('100%')
     .height('100%')
