@@ -50,7 +50,7 @@ function metaLabel(film: MovieBasicInfo, fallback: string): string {
 function openFilmPlay(film: MovieBasicInfo): void {
   NavUtil.openPlay(
     FormatUtil.filmId(film),
-    film.sourceId,
+    '',
     undefined,
     undefined,
     film.sourceMid > 0 ? `${film.sourceMid}` : '',

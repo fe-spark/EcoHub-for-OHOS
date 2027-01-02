@@ -101,7 +101,7 @@ export struct FilmDetailHeader {
   @State private canFavorite: boolean = false;
   @State private cleanPlot: string = '';
   @State private scoreText: string = '';
-  private detailDialog: CustomDialogController | null = null;
+  @State private showDetailSheet: boolean = false;
   private favChangeCb: () => void = () => {};
 
   aboutToAppear(): void {
@@ -112,38 +112,28 @@ export struct FilmDetailHeader {
   }
 
   aboutToDisappear(): void {
-    if (this.detailDialog) {
-      this.detailDialog.close();
-      this.detailDialog = null;
-    }
+    this.showDetailSheet = false;
     FavoriteManager.offFavoriteChange(this.favChangeCb);
   }
 
   private openDetailDialog(): void {
-    if (this.detailDialog) {
-      this.detailDialog.close();
-      this.detailDialog = null;
-    }
-    this.detailDialog = new CustomDialogController({
-      builder: FilmDetailDialog({
-        name: this.name,
-        scoreText: this.scoreText,
-        sourceName: this.sourceName,
-        tags: this.metaTagsList(),
-        director: this.directorText(),
-        actor: this.actorText(),
-        plot: this.cleanPlot
-      }),
-      autoCancel: true,
-      alignment: DialogAlignment.Bottom,
-      customStyle: true,
-      backgroundColor: Color.Transparent,
-      maskColor: 'rgba(0, 0, 0, 0.65)',
-      cancel: () => {
-        this.detailDialog = null;
+    this.showDetailSheet = true;
+  }
+
+  @Builder
+  detailSheetContent() {
+    FilmDetailDialog({
+      name: this.name,
+      scoreText: this.scoreText,
+      sourceName: this.sourceName,
+      tags: this.metaTagsList(),
+      director: this.directorText(),
+      actor: this.actorText(),
+      plot: this.cleanPlot,
+      onClose: () => {
+        this.showDetailSheet = false;
       }
-    });
-    this.detailDialog.open();
+    })
   }
 
   onDataChange(): void {
@@ -362,5 +352,15 @@ export struct FilmDetailHeader {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+    .bindSheet($$this.showDetailSheet, this.detailSheetContent(), {
+      height: SheetSize.FIT_CONTENT,
+      dragBar: true,
+      showClose: false,
+      preferType: SheetType.BOTTOM,
+      backgroundColor: AppTheme.BG_ELEVATED,
+      onDisappear: () => {
+        this.showDetailSheet = false;
+      }
+    })
   }
 }

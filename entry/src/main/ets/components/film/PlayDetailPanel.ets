@@ -53,7 +53,7 @@ export struct PlayDetailPanel {
   @State private isReversed: boolean = false;
   private sourceScroller: Scroller = new Scroller();
   private episodeScroller: Scroller = new Scroller();
-  private episodeDialog: CustomDialogController | null = null;
+  @State private showEpisodeSheet: boolean = false;
 
   aboutToAppear(): void {
     this.syncSourceBar(false);
@@ -65,10 +65,7 @@ export struct PlayDetailPanel {
   }
 
   private closeEpisodeDialog(): void {
-    if (this.episodeDialog) {
-      this.episodeDialog.close();
-      this.episodeDialog = null;
-    }
+    this.showEpisodeSheet = false;
   }
 
   private onFilmIdChange(): void {
@@ -171,38 +168,34 @@ export struct PlayDetailPanel {
   }
 
   private openEpisodeSheet(): void {
-    this.closeEpisodeDialog();
-    this.episodeDialog = new CustomDialogController({
-      builder: PlayEpisodeSheet({
-        sources: this.sources,
-        playingSourceId: this.playingSourceId,
-        initViewingSourceId: this.effectiveViewingSourceId(),
-        episodeIndex: this.episodeIndex,
-        initReversed: this.isReversed,
-        isSplit: this.isSplit,
-        remarks: this.descriptor?.remarks || '',
-        onSelectEpisode: (sourceId: string, index: number) => {
-          if (this.onSelectEpisode) {
-            this.onSelectEpisode(sourceId, index);
-          }
-        },
-        onReversedChange: (rev: boolean) => {
-          this.isReversed = rev;
-          Promise.resolve().then(() => {
-            this.syncEpisodeBar(true);
-          });
+    this.showEpisodeSheet = true;
+  }
+
+  @Builder
+  episodeSheetContent() {
+    PlayEpisodeSheet({
+      sources: this.sources,
+      playingSourceId: this.playingSourceId,
+      initViewingSourceId: this.effectiveViewingSourceId(),
+      episodeIndex: this.episodeIndex,
+      initReversed: this.isReversed,
+      isSplit: this.isSplit,
+      remarks: this.descriptor?.remarks || '',
+      onSelectEpisode: (sourceId: string, index: number) => {
+        if (this.onSelectEpisode) {
+          this.onSelectEpisode(sourceId, index);
         }
-      }),
-      autoCancel: true,
-      alignment: DialogAlignment.Bottom,
-      customStyle: true,
-      backgroundColor: Color.Transparent,
-      maskColor: 'rgba(0, 0, 0, 0.45)',
-      cancel: () => {
-        this.episodeDialog = null;
+      },
+      onReversedChange: (rev: boolean) => {
+        this.isReversed = rev;
+        Promise.resolve().then(() => {
+          this.syncEpisodeBar(true);
+        });
+      },
+      onClose: () => {
+        this.showEpisodeSheet = false;
       }
-    });
-    this.episodeDialog.open();
+    })
   }
 
   private isEpisodeOn(origIndex: number): boolean {
@@ -424,5 +417,15 @@ export struct PlayDetailPanel {
     .width('100%')
     .height('100%')
     .backgroundColor(Color.Transparent)
+    .bindSheet($$this.showEpisodeSheet, this.episodeSheetContent(), {
+      height: this.isSplit ? '85%' : '62%',
+      dragBar: true,
+      showClose: false,
+      preferType: SheetType.BOTTOM,
+      backgroundColor: AppTheme.BG_ELEVATED,
+      onDisappear: () => {
+        this.showEpisodeSheet = false;
+      }
+    })
   }
 }

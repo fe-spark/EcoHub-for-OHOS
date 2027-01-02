@@ -18,6 +18,7 @@ export interface PreferSnapshot {
 export interface PreferStartOptions {
   sources: PlaySource[];
   episodeIndex: number;
+  prioritySourceId?: string;
   onUpdate: (snapshot: PreferSnapshot) => void;
 }
 
@@ -60,7 +61,7 @@ export class PlaySourcePreferRunner {
     return token;
   }
 
-  private collectTargets(sources: PlaySource[], episodeIndex: number): ProbeTarget[] {
+  private collectTargets(sources: PlaySource[], episodeIndex: number, prioritySourceId?: string): ProbeTarget[] {
     const targets: ProbeTarget[] = [];
     for (let i = 0; i < sources.length; i++) {
       const source = sources[i];
@@ -72,6 +73,21 @@ export class PlaySourcePreferRunner {
         continue;
       }
       targets.push({ sourceId: source.id, url: link });
+    }
+    const priorityId = (prioritySourceId || '').trim();
+    if (priorityId) {
+      let priorityIdx = -1;
+      for (let i = 0; i < targets.length; i++) {
+        if (targets[i].sourceId === priorityId) {
+          priorityIdx = i;
+          break;
+        }
+      }
+      // 将当前正在播放的源提前到测速队列首位，其余保持原顺序
+      if (priorityIdx > 0) {
+        const current = targets.splice(priorityIdx, 1)[0];
+        targets.unshift(current);
+      }
     }
     return targets;
   }
@@ -113,7 +129,7 @@ export class PlaySourcePreferRunner {
     if (this.isProbing) {
       return;
     }
-    const targets = this.collectTargets(options.sources, options.episodeIndex);
+    const targets = this.collectTargets(options.sources, options.episodeIndex, options.prioritySourceId);
     const initialMap: Record<string, SourceProbeResult> = {};
     const targetIds: string[] = [];
     for (let i = 0; i < targets.length; i++) {

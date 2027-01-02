@@ -50,7 +50,7 @@ export struct SearchResultItem {
     }
     NavUtil.openPlay(
       FormatUtil.filmId(this.film),
-      this.film.sourceId,
+      '',
       undefined,
       undefined,
       this.film.sourceMid > 0 ? `${this.film.sourceMid}` : '',

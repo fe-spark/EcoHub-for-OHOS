@@ -334,9 +334,9 @@ export struct PlayerErrorPad {
   }
 }
 
-@CustomDialog
+/** 播放设置弹窗内容（由 PlayerSpeedSheet bindSheet 承载，支持原生下拉关闭） */
+@Component
 export struct PlayerSettingsDialog {
-  controller?: CustomDialogController
   speedLabel: string = '1.0x'
   scaleMode: number = PlayerScaleMode.FIT
   isPortrait: boolean = false
@@ -375,8 +375,6 @@ export struct PlayerSettingsDialog {
   private close(): void {
     if (this.onClose) {
       this.onClose()
-    } else if (this.controller) {
-      this.controller.close()
     }
   }
 
@@ -587,14 +585,8 @@ export struct PlayerSettingsDialog {
       .edgeEffect(EdgeEffect.Spring)
       .constraintSize({ maxHeight: this.isPortrait ? 520 : 240 })
     }
-    .width('calc(100% - 32vp)')
-    .constraintSize({ maxWidth: 520 })
-    .margin({ left: 16, right: 16, bottom: Math.max(16, this.bottomInset + 8) })
-    .padding({ top: 16, bottom: 16 })
-    .backgroundColor('rgba(24, 26, 34, 0.94)')
-    .borderRadius(20)
-    .clip(true)
-    .border({ width: 0.5, color: 'rgba(255, 255, 255, 0.16)' })
-    .shadow({ radius: 24, color: 'rgba(0, 0, 0, 0.45)', offsetY: 8 })
+    .width('100%')
+    .padding({ top: 4, bottom: Math.max(16, this.bottomInset + 8) })
+    .backgroundColor(AppTheme.BG_ELEVATED)
   }
 }

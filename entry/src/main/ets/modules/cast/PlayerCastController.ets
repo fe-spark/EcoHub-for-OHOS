@@ -11,10 +11,10 @@ export interface PlayerCastHost {
   playerAv: PlayerAv;
   watcher: PlayerStallWatcher;
   audioBridge: PlayerAudioBridge;
-  videoUrl: string;
-  title: string;
+  getVideoUrl: () => string;
+  getTitle: () => string;
   hasNext: () => boolean;
-  volumeIndex: number;
+  getVolumeIndex: () => number;
   onEnded?: () => void;
   onProgress?: ProgressCallback;
   syncFromState: () => void;
@@ -76,7 +76,8 @@ export class PlayerCastController {
 
   openCastDialog(): void {
     const host: PlayerCastHost | null = this.host;
-    if (!host || host.fullNow() || !host.videoUrl || !host.videoUrl.trim()) {
+    const videoUrl = host ? host.getVideoUrl() : '';
+    if (!host || host.fullNow() || !videoUrl || !videoUrl.trim()) {
       return;
     }
     host.closeSpeedDialog();
@@ -227,7 +228,7 @@ export class PlayerCastController {
       return;
     }
     const max: number = Math.max(1, host.audioBridge.max);
-    const pct: number = Math.max(0, Math.min(100, Math.round(host.volumeIndex / max * 100)));
+    const pct: number = Math.max(0, Math.min(100, Math.round(host.getVolumeIndex() / max * 100)));
     if (pct === this.lastCastVolPct || this.castVolBusy) {
       return;
     }
@@ -235,7 +236,7 @@ export class PlayerCastController {
     this.castVolBusy = true;
     this.session.setVolume(pct).then(() => {
       this.castVolBusy = false;
-      const latest: number = Math.max(0, Math.min(100, Math.round(host.volumeIndex / max * 100)));
+      const latest: number = Math.max(0, Math.min(100, Math.round(host.getVolumeIndex() / max * 100)));
       if (latest !== this.lastCastVolPct) {
         this.pushCastVolume();
       }
@@ -301,7 +302,7 @@ export class PlayerCastController {
     host.state.playRequested = resumePlay;
     host.state.isPlaying = false;
     host.state.ready = false;
-    host.state.opening = !!host.videoUrl;
+    host.state.opening = !!host.getVideoUrl();
     host.syncFromState();
     host.pulseHud();
     host.remountPlayer();
@@ -377,7 +378,7 @@ export class PlayerCastController {
       this.failRecast();
       return;
     }
-    this.session.replaceUri(host.videoUrl, host.title || 'EcoHub', 0).then(() => {
+    this.session.replaceUri(host.getVideoUrl(), host.getTitle() || 'EcoHub', 0).then(() => {
       console.info('[PlayerCastController] recast ok');
     }).catch((err: Object) => {
       console.error(`[PlayerCastController] recast fail: ${JSON.stringify(err)}`);
